@@ -138,6 +138,16 @@ async function verify(url, state, { selector, insecure }) {
 
 // --- Login window ---
 
+/**
+ * Keep `tag` in front of the page title, across title changes and navigations. Runs in the page.
+ * Observes `document`, not `documentElement`: an init script runs before <html> exists.
+ */
+function keepTitle(t) {
+  const set = () => { if (!document.title.startsWith(t)) document.title = t + (document.title ? ' \u2014 ' + document.title : ''); };
+  set();
+  new MutationObserver(set).observe(document, { subtree: true, childList: true, characterData: true });
+}
+
 // WSLg headed Chromium needs the Wayland backend when a GPU render node exists, X11 otherwise.
 function linuxHeadedArgs() {
   const has = (f) => { try { return fs.existsSync(f); } catch (_) { return false; } };
@@ -285,11 +295,6 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     await forcePopup(win.ctx, first, win.box);
     // The taskbar shows the page title ("Sign in", "Login"...): prefix it with what the window is for.
     const tag = '\u{1F510} ' + (title || `Sign in to ${targetHost}`);
-    const keepTitle = (t) => {
-      const set = () => { if (!document.title.startsWith(t)) document.title = t + (document.title ? ' \u2014 ' + document.title : ''); };
-      set();
-      new MutationObserver(set).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
-    };
     await win.ctx.addInitScript(keepTitle, tag).catch(() => {});
     for (const pg of win.ctx.pages()) await pg.evaluate(keepTitle, tag).catch(() => {});
     log(`login window open — sign in to ${targetHost}` + (process.stdin.isTTY ? ' (or press ENTER when done)' : ''));
@@ -333,4 +338,4 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   }
 }
 
-module.exports = { playwright, probe, verify, loginWindow };
+module.exports = { playwright, probe, verify, loginWindow, keepTitle };

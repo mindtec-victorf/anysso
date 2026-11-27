@@ -181,3 +181,17 @@ test('a 401 page without a password field is "sign in first", not "no login need
   assert.equal(r.status, 1, r.stderr);
   assert.doesNotMatch(r.stderr, /no login needed/);
 });
+
+test('keepTitle survives navigation', { skip: !havePw }, async () => {
+  const B = require('../skills/login/scripts/lib/browser');
+  const b = await B.playwright().chromium.launch();
+  try {
+    const ctx = await b.newContext();
+    await ctx.addInitScript(B.keepTitle, 'TAG');
+    const page = await ctx.newPage();
+    await page.goto(base + '/login');
+    assert.equal(await page.title(), 'TAG — Sign in');
+    await page.goto(base + '/gate');
+    assert.equal(await page.title(), 'TAG — Handshake');
+  } finally { await b.close(); }
+});
