@@ -34,16 +34,49 @@ It tries these in order and stops at the first that lands logged in:
 2. **Config login route**, when the site config defines one for the host (see "Site config").
 3. **Your browser's session**: cookies of that site (and its identity provider) from the user's
    browsers. Needs consent (see "Rules"). Which browsers are readable on which OS: see the README.
-4. **Login window**: a small browser window (`--window-size WxH`, default 520x720). The user signs in;
-   AnySSO detects it and closes the window. Its profile remembers the identity provider, so the next
-   login is usually one click.
+4. **Login window**: a small `--app` popup (no tabs, no address bar) of the Chrome or Edge installed on
+   the machine (`--window-size WxH`, default 520x720), brought to the front. The user signs in; AnySSO
+   detects it and closes the window. Its profile remembers the identity provider, so the next login is
+   usually one click. On WSL it is the Windows host's Edge or Chrome (needs `networkingMode=mirrored`).
 
 Pass the URL of a page that **requires** login (a dashboard, a settings page), not a public home. If
 the logged-in check misfires on a site, pass `--logged-in '<css of an element only shown when logged
 in>'`.
 
-The window step waits for a human (default 300 s, `--timeout`). Tell the user a window is opening and
-what to do; in CI or unattended runs use `--no-window` (exit 1 when there is no session).
+The window step waits for a human (default 300 s, `--timeout`). In CI or unattended runs use
+`--no-window` (exit 1 when there is no session).
+
+## Run it and report only what the events prove
+
+Run `login` with `--events --json`, in the background, with a wait longer than `--timeout`. Each step
+prints one JSON line (also kept in the `events` file the first line names):
+
+| Stage | Proof it carries |
+|-------|------------------|
+| `run` | host, account, events file |
+| `strategy` | which way was tried (`saved`, `route`, `browser_cookies`, `window`), `ok`, and why it failed |
+| `busy` | another login window is open (its `host`, `pid`); this one waits for it |
+| `browser_found` / `browser_tried` | the browser that opened / one that failed and why |
+| `window_open` | window id, bounds, title, `visible` (`true` = Windows shows it; `unconfirmed`; `cdp` off Windows) |
+| `waiting_login` | the page the window is on |
+| `logged_in` | the page that counted as signed in |
+| `saved` | the session file and whether `verify` ran |
+
+- Before running, tell the user a window is about to open and what for (and pass `--title`).
+- Say the window **opened** only after `window_open`; say the user is **logged in** only after
+  `logged_in` and `saved`. Never summarize a non-zero exit as a login.
+- Act on the exit code:
+
+| Code | Stage | What to do |
+|------|-------|------------|
+| 0 | `saved` | use the session |
+| 1 | `not_logged_in` / `error` | no session and `--no-window`, or an unexpected error: show the message |
+| 4 | `needs_browser` | no Chrome/Edge: offer the user `install.cmd` (or `install.url`); run it only after they agree, then retry |
+| 5 | `window_failed` | no browser opened a window: show `tried` (each browser and why) |
+| 6 | `window_closed_by_user` | ask whether to try again |
+| 7 | `timeout` | the user did not finish in time: ask whether to try again (a larger `--timeout`?) |
+| 8 | `verify_failed` | signed in, but `verify` rejected the session: read the hints |
+| 9 | `needs_wsl_mirrored` | offer to apply `fix` (`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown`) |
 
 ## Use the session
 
@@ -162,14 +195,14 @@ print token values; the trail never contains query strings.
 
 | Variable | Effect |
 |----------|--------|
-| `ANYSSO_HOME` | state directory (default `~/.anysso`): sessions, consent, login-window profile, `sites.json` |
-| `ANYSSO_CHANNEL` | browser channel to try first for the login window (e.g. `chrome`, `msedge`) |
-| `ANYSSO_OZONE_PLATFORM` | Chromium `--ozone-platform` for the login window on Linux (`wayland` or `x11`); default is detected |
-| `ANYSSO_NO_NATIVE` | set to any value to skip the Windows host's Edge on WSL and use a local browser |
+| `ANYSSO_HOME` | state directory (default `~/.anysso`): sessions, consent, login-window profiles, events, `sites.json` |
+| `ANYSSO_BROWSER` | path of a Chrome/Edge/Chromium to use for the login window first (on WSL, a `/mnt/...` path is a Windows browser) |
+| `ANYSSO_PORT_WAIT_MS` | how long to wait for the browser's debugging port (default 15000) |
 | `ANYSSO_PLAYWRIGHT_DIR` | extra directory to load Playwright from |
 | `ANYSSO_TRUST_PROJECT_CONFIG` | `1` honors `insecure` and `testOnly` from `./.anysso.json` |
 | `ANYSSO_DEBUG` | set to any value to print the full stack of unexpected errors |
 | `ANYSSO_E2E_WINDOW` | tests only: `1` also runs the real login-window test |
+| `ANYSSO_TEST_NOT_WSL` | tests only: treat a WSL machine as plain Linux |
 
 ## Rules (non-negotiable)
 
@@ -188,12 +221,14 @@ print token values; the trail never contains query strings.
 ```bash
 node scripts/anysso.js status            # saved sessions: host, account, cookie count, expiry (no values)
 node scripts/anysso.js config check      # validate the resolved config; `config add` writes one entry (dry run without --yes)
-node scripts/anysso.js doctor            # Node (>= 22.13), Playwright, readable browsers, consent, display
+node scripts/anysso.js doctor            # Node (>= 22.13), Playwright, the login window's browser, WSL mirrored, consent
 node scripts/anysso.js consent --revoke  # stop reading browser cookies
 ```
 
-Exit codes: `0` ok, `1` not logged in or login failed, `2` usage, `3` missing dependency
-(`npm i -g playwright && npx playwright install chromium`).
+Exit codes: `0` ok, `1` not logged in or unexpected error, `2` usage, `3` missing dependency
+(`npm i -g playwright && npx playwright install chromium`), `4` no browser for the login window,
+`5` the window did not open, `6` the user closed the window, `7` timeout, `8` verify rejected the
+session, `9` WSL needs `networkingMode=mirrored`.
 
 ## Known limits
 
