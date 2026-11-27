@@ -41,7 +41,7 @@ flowchart TD
     B1 -- no --> W[4. Login window]
     W --> W1{Logged in?}
     W1 -- yes --> D
-    W1 -- no --> F([Exit 1])
+    W1 -- no --> F([Exit 4-9: the failing step, see below])
 ```
 
 1. **Saved session**, validated in a headless browser.
@@ -51,7 +51,8 @@ flowchart TD
    LibreWolf, Waterfox or Floorp), Chrome or Brave, AnySSO reuses that login (where the platform
    allows it: see [Browser session import](#browser-session-import)). It reads only that
    site's cookies (and its identity provider's), and only after you consent once.
-4. **Login window.** A small popup where you sign in with your SSO, MFA and all. AnySSO detects when
+4. **Login window.** A small `--app` popup of your installed Chrome or Edge (no tabs, no address
+   bar), brought to the front, where you sign in with your SSO, MFA and all. AnySSO detects when
    you are in and closes it. The window keeps its own profile, so next time the identity provider
    usually logs you in with one click.
 
@@ -153,8 +154,22 @@ full format, option precedence and route security rules are in [SKILL.md](skills
 Tested on Windows and on Linux under WSL2. Linux and macOS are expected to work for the
 saved-session and login-window paths; reports and PRs welcome (see [Help wanted](#help-wanted)).
 
-On WSL, when the Windows host's Edge is reachable, AnySSO opens the login window there; otherwise it
-uses a local browser.
+The login window opens in the first installed browser, as an `--app` popup driven over CDP:
+
+| OS | Browsers, in order |
+|----|--------------------|
+| Windows | Edge, Chrome |
+| WSL | the Windows host's Edge, then Chrome (needs `networkingMode=mirrored`; without it the exit code is 9 and the fix is printed) |
+| macOS | Chrome, Edge, Chromium (`/Applications` or `~/Applications`) |
+| Linux | `google-chrome`, `microsoft-edge`, `chromium` (a snap Chromium goes last) |
+
+`ANYSSO_BROWSER=<path>` goes first. With no browser, the exit code is 4 and the install command for
+the OS is printed. Playwright's own Chromium is not used for the window: it is "Chrome for Testing"
+and shows a banner that cannot be removed.
+
+Every step can be followed as JSON lines with `--events`, and each failure has its own exit code:
+`4` no browser · `5` the window did not open · `6` you closed the window · `7` timeout · `8` verify
+rejected the session · `9` WSL needs mirrored networking.
 
 ### Browser session import
 
