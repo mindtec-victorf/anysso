@@ -239,3 +239,75 @@ test('classify: 401/403 on the target means sign in first', () => {
   assert.equal(P.classify({ ...base, httpStatus: 200 }), 'logged');
   assert.equal(P.classify({ ...base, httpStatus: 401, url: 'https://idp.example.com/' }), 'elsewhere');
 });
+
+// --- login window: browser candidates, install hints, WSL mirrored, window title pattern ---
+const has = (...paths) => (p) => paths.includes(p);
+const noWhich = () => null;
+const ident = (p) => p;
+
+test('browserCandidates on WSL: host Edge then Chrome, Windows profiles', () => {
+  const c = P.browserCandidates({
+    platform: 'linux', wsl: true, env: {}, home: '/home/u', anyssoHome: '/home/u/.anysso', which: noWhich, realpath: ident,
+    winLocalAppData: 'C:\\Users\\u\\AppData\\Local',
+    exists: has('/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/mnt/c/Users/u/AppData/Local/Google/Chrome/Application/chrome.exe'),
+  });
+  assert.deepEqual(c.map((x) => x.name), ['edge', 'chrome']);
+  assert.equal(c[0].profile, 'C:\\Users\\u\\AppData\\Local\\anysso');
+  assert.equal(c[1].profile, 'C:\\Users\\u\\AppData\\Local\\anysso-chrome');
+  assert.ok(c.every((x) => x.windows === true && x.snap === false));
+});
+
+test('browserCandidates on Windows: Chrome from LOCALAPPDATA when Edge is missing', () => {
+  const env = { ProgramFiles: 'C:\\PF', 'ProgramFiles(x86)': 'C:\\PF86', LOCALAPPDATA: 'C:\\L' };
+  const c = P.browserCandidates({ platform: 'win32', wsl: false, env, home: 'C:\\Users\\u', anyssoHome: 'C:\\Users\\u\\.anysso',
+    which: noWhich, realpath: ident, exists: has('C:\\L\\Google\\Chrome\\Application\\chrome.exe') });
+  assert.deepEqual(c, [{ name: 'chrome', exe: 'C:\\L\\Google\\Chrome\\Application\\chrome.exe', profile: 'C:\\Users\\u\\.anysso\\profile-chrome', windows: false, snap: false }]);
+});
+
+test('browserCandidates on macOS: Chrome before Edge, both Applications folders', () => {
+  const c = P.browserCandidates({ platform: 'darwin', wsl: false, env: {}, home: '/Users/u', anyssoHome: '/Users/u/.anysso', which: noWhich, realpath: ident,
+    exists: has('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Users/u/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') });
+  assert.deepEqual(c.map((x) => [x.name, x.profile]), [['chrome', '/Users/u/.anysso/profile-chrome'], ['edge', '/Users/u/.anysso/profile-edge']]);
+});
+
+test('browserCandidates on Linux: snap Chromium goes last with a non-hidden profile', () => {
+  const bins = { 'chromium-browser': '/usr/bin/chromium-browser', 'google-chrome': '/usr/bin/google-chrome' };
+  const c = P.browserCandidates({ platform: 'linux', wsl: false, env: {}, home: '/home/u', anyssoHome: '/home/u/.anysso',
+    which: (n) => bins[n] || null, realpath: (p) => (p === '/usr/bin/chromium-browser' ? '/snap/bin/chromium' : p), exists: () => true });
+  assert.deepEqual(c.map((x) => x.name), ['chrome', 'chromium']);
+  assert.equal(c[1].snap, true);
+  assert.equal(c[1].profile, '/home/u/snap/chromium/common/anysso');
+});
+
+test('browserCandidates: ANYSSO_BROWSER comes first; on WSL a /mnt path is a Windows browser', () => {
+  const base = { platform: 'linux', home: '/home/u', anyssoHome: '/home/u/.anysso', which: noWhich, realpath: ident, winLocalAppData: 'C:\\Users\\u\\AppData\\Local' };
+  const a = P.browserCandidates({ ...base, wsl: false, env: { ANYSSO_BROWSER: '/x/b' }, exists: has('/x/b') });
+  assert.deepEqual(a[0], { name: 'custom', exe: '/x/b', profile: '/home/u/.anysso/profile-custom', windows: false, snap: false });
+  const w = P.browserCandidates({ ...base, wsl: true, env: { ANYSSO_BROWSER: '/mnt/c/b.exe' }, exists: has('/mnt/c/b.exe') });
+  assert.equal(w[0].windows, true);
+  assert.equal(w[0].profile, 'C:\\Users\\u\\AppData\\Local\\anysso-custom');
+  assert.deepEqual(P.browserCandidates({ ...base, wsl: false, env: {}, exists: () => false }), []);
+});
+
+test('installHint gives the install command per OS and always the Chrome link', () => {
+  const url = 'https://www.google.com/chrome/';
+  assert.deepEqual(P.installHint({ platform: 'win32', wsl: false, osRelease: null }), { cmd: 'winget install Google.Chrome', url });
+  assert.equal(P.installHint({ platform: 'linux', wsl: true, osRelease: 'ID=ubuntu' }).cmd, 'winget install Google.Chrome');
+  assert.equal(P.installHint({ platform: 'darwin', wsl: false, osRelease: null }).cmd, 'brew install --cask google-chrome');
+  assert.match(P.installHint({ platform: 'linux', wsl: false, osRelease: 'ID=pop\nID_LIKE="ubuntu debian"' }).cmd, /google-chrome-stable_current_amd64\.deb && sudo apt install -y/);
+  assert.equal(P.installHint({ platform: 'linux', wsl: false, osRelease: 'ID=fedora' }).cmd, 'sudo dnf install -y chromium');
+  assert.equal(P.installHint({ platform: 'linux', wsl: false, osRelease: 'ID=arch' }).cmd, 'sudo pacman -S --noconfirm chromium');
+  assert.deepEqual(P.installHint({ platform: 'linux', wsl: false, osRelease: 'ID=alpine' }), { cmd: null, url });
+});
+
+test('wslMirrored reads wslinfo first, then .wslconfig', () => {
+  assert.equal(P.wslMirrored({ wslinfo: 'mirrored\n', wslconfig: null }), true);
+  assert.equal(P.wslMirrored({ wslinfo: null, wslconfig: '[wsl2]\nnetworkingMode = Mirrored\n' }), true);
+  assert.equal(P.wslMirrored({ wslinfo: null, wslconfig: '[wsl2]\nnetworkingMode=nat' }), false);
+  assert.equal(P.wslMirrored({ wslinfo: null, wslconfig: '[other]\nnetworkingMode=mirrored' }), false);
+  assert.equal(P.wslMirrored({ wslinfo: null, wslconfig: null }), false);
+});
+
+test('windowTitlePattern drops the emoji and escapes PowerShell -like wildcards', () => {
+  assert.equal(P.windowTitlePattern('\u{1F510} Open [CRM] *now*'), '*Open `[CRM`] `*now`**');
+});

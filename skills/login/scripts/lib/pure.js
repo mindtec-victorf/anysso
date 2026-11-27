@@ -3,6 +3,7 @@
  * Pure helpers (no I/O, no browser) — everything here is covered by test/pure.test.js.
  */
 const crypto = require('crypto');
+const path = require('path');
 
 /** IPv4/IPv6 literal or single-label host (localhost, intranet names). */
 function isBareHost(host) {
@@ -319,7 +320,94 @@ function firefoxExpiry(v) {
 const SAMESITE = { 0: 'None', 1: 'Lax', 2: 'Strict' };
 const sameSite = (v) => SAMESITE[v] || 'Lax';
 
+// --- Login window: which browser opens it ---
+
+const CHROME_URL = 'https://www.google.com/chrome/';
+
+/** 'C:\\Users\\u' -> '/mnt/c/Users/u' (WSL view of a Windows path). */
+const winToWsl = (p) => p.replace(/^([A-Za-z]):\\/, (_, d) => '/mnt/' + d.toLowerCase() + '/').replace(/\\/g, '/');
+
+/**
+ * Installed Chrome/Edge/Chromium that can open the login window, best first, one per name. Pure: the
+ * caller passes the filesystem (`exists`, `which`, `realpath`) and the environment.
+ * `windows` marks a Windows browser driven from WSL; `snap` a Linux snap (its profile must not be hidden).
+ */
+function browserCandidates({ platform, wsl, env, home, anyssoHome, exists, which, realpath, winLocalAppData }) {
+  const out = [];
+  const W = path.win32, X = path.posix;
+  const add = (name, exes, profile, extra = {}) => {
+    if (out.some((c) => c.name === name)) return;
+    const exe = exes.find((e) => e && exists(e));
+    if (exe) out.push({ name, exe, profile, windows: false, snap: false, ...extra });
+  };
+  const own = (name) => (platform === 'win32' ? W : X).join(anyssoHome, 'profile-' + name);
+  const custom = env.ANYSSO_BROWSER;
+  if (wsl) {
+    const lad = winLocalAppData || '';
+    const winProfile = (suffix) => W.join(lad, 'anysso' + suffix);
+    if (custom) add('custom', [custom], custom.startsWith('/mnt/') ? winProfile('-custom') : own('custom'), { windows: custom.startsWith('/mnt/') });
+    add('edge', ['/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe'], winProfile(''), { windows: true });
+    add('chrome', ['/mnt/c/Program Files/Google/Chrome/Application/chrome.exe', lad && X.join(winToWsl(lad), 'Google/Chrome/Application/chrome.exe')], winProfile('-chrome'), { windows: true });
+    return out;
+  }
+  if (custom) add('custom', [custom], own('custom'));
+  if (platform === 'win32') {
+    const pf = env.ProgramFiles, pf86 = env['ProgramFiles(x86)'], lad = env.LOCALAPPDATA;
+    add('edge', [pf86 && W.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'), pf && W.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe')], own('edge'));
+    add('chrome', [pf && W.join(pf, 'Google\\Chrome\\Application\\chrome.exe'), lad && W.join(lad, 'Google\\Chrome\\Application\\chrome.exe')], own('chrome'));
+  } else if (platform === 'darwin') {
+    const dirs = ['/Applications', X.join(home, 'Applications')];
+    const app = (bundle, bin) => dirs.map((d) => X.join(d, bundle, 'Contents/MacOS', bin));
+    add('chrome', app('Google Chrome.app', 'Google Chrome'), own('chrome'));
+    add('edge', app('Microsoft Edge.app', 'Microsoft Edge'), own('edge'));
+    add('chromium', app('Chromium.app', 'Chromium'), own('chromium'));
+  } else {
+    const found = [['chrome', 'google-chrome'], ['chrome', 'google-chrome-stable'], ['edge', 'microsoft-edge'], ['edge', 'microsoft-edge-stable'], ['chromium', 'chromium'], ['chromium', 'chromium-browser']]
+      .map(([name, bin]) => ({ name, exe: which(bin) })).filter((f) => f.exe)
+      .map((f) => ({ ...f, snap: String(realpath(f.exe) || '').startsWith('/snap/') }));
+    for (const f of [...found.filter((x) => !x.snap), ...found.filter((x) => x.snap)]) {
+      add(f.name, [f.exe], f.snap ? X.join(home, 'snap/chromium/common/anysso') : own(f.name), { snap: f.snap });
+    }
+  }
+  return out;
+}
+
+/** How to get a browser for the login window: { cmd (null when unknown), url }. */
+function installHint({ platform, wsl, osRelease }) {
+  let cmd = null;
+  if (platform === 'win32' || wsl) cmd = 'winget install Google.Chrome';
+  else if (platform === 'darwin') cmd = 'brew install --cask google-chrome';
+  else {
+    const ids = String(osRelease || '').split('\n').filter((l) => /^(ID|ID_LIKE)=/.test(l)).join(' ').toLowerCase();
+    if (/debian|ubuntu/.test(ids)) cmd = 'wget -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt install -y /tmp/chrome.deb';
+    else if (/fedora|rhel/.test(ids)) cmd = 'sudo dnf install -y chromium';
+    else if (/arch/.test(ids)) cmd = 'sudo pacman -S --noconfirm chromium';
+  }
+  return { cmd, url: CHROME_URL };
+}
+
+/** WSL reaches the host browser's debugging port only with networkingMode=mirrored. */
+function wslMirrored({ wslinfo, wslconfig }) {
+  if (wslinfo && /mirrored/i.test(wslinfo)) return true;
+  let section = '';
+  for (const raw of String(wslconfig || '').split(/\r?\n/)) {
+    const l = raw.trim();
+    const sec = /^\[(.+)\]$/.exec(l);
+    if (sec) { section = sec[1].trim().toLowerCase(); continue; }
+    const kv = /^networkingMode\s*=\s*(\S+)/i.exec(l);
+    if (kv && section === 'wsl2') return kv[1].toLowerCase() === 'mirrored';
+  }
+  return false;
+}
+
+/** PowerShell -like pattern that finds our window by the --title text (emoji dropped, wildcards escaped). */
+function windowTitlePattern(title) {
+  const text = String(title).replace(/[\u{10000}-\u{10FFFF}]/gu, '').trim();
+  return '*' + text.replace(/[[\]*?`]/g, (c) => '`' + c) + '*';
+}
+
 module.exports = {
+  browserCandidates, installHint, wslMirrored, windowTitlePattern,
   siteOf, resolveAfterLogin, parseWindowSize, nodeAtLeast, hostGlob, matchSite, isPrivateHost, isDenylisted, userRoute, forbiddenKeys, centerBox,
   isLoopback, isLoginUrl, classify, pagePath, pushTrail, addTrail, resolveVerify, hintOwnLoginForm, hintHandshake, cookieMatchesUrl, cookieHeader, netscapeJar,
   isJwt, bearerOf, findToken, filterState, chromiumKey, chromiumDecrypt, chromiumExpiry, firefoxExpiry, sameSite,
