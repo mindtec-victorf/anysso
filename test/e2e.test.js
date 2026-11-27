@@ -132,14 +132,18 @@ test('a config login route authenticates headless, no window', { skip: !havePw }
 test('login window: detects the login and saves the session', { skip: !havePw || !process.env.ANYSSO_E2E_WINDOW }, async () => {
   // The fake login page signs itself in after 0.8s (?auto), standing in for the human.
   auto = true;
-  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--no-browser', '--fresh', '--timeout', '60', '--json'],
+  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--no-browser', '--fresh', '--timeout', '60', '--events', '--json'],
     { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', (d) => { out += d; });
   p.stderr.on('data', (d) => { err += d; });
   const code = await new Promise((r) => p.on('exit', r));
   assert.equal(code, 0, err);
-  assert.equal(JSON.parse(out).source, 'login window');
+  const ls = out.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(ls.pop().source, 'login window');
+  const stages = ls.map((e) => e.stage).filter((s) => ['browser_found', 'window_open', 'waiting_login', 'logged_in', 'saved'].includes(s));
+  assert.deepEqual(stages, ['browser_found', 'window_open', 'waiting_login', 'logged_in', 'saved']);
+  assert.ok([true, 'unconfirmed', 'cdp'].includes(ls.find((e) => e.stage === 'window_open').visible), out);
   assert.equal((await run('export', base + '/app/home')).stdout.trim(), 'sid=good');
 });
 
@@ -194,4 +198,53 @@ test('keepTitle survives navigation', { skip: !havePw }, async () => {
     await page.goto(base + '/gate');
     assert.equal(await page.title(), 'TAG — Handshake');
   } finally { await b.close(); }
+});
+
+// --- stage events and exit codes ---
+const lines = (out) => out.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+test('--events: no session + --no-window emits run, strategy, not_logged_in and exits 1', { skip: !havePw }, async () => {
+  await run('logout', base);
+  const r = await run('login', base + '/app/home', '--no-window', '--no-browser', '--fresh', '--events', '--json');
+  assert.equal(r.status, 1, r.stderr);
+  const ls = lines(r.stdout);
+  const final = ls.pop();
+  assert.equal(final.ok, false);
+  assert.equal(final.stage, 'not_logged_in');
+  const stages = ls.map((e) => e.stage);
+  assert.deepEqual([stages[0], stages.at(-1)], ['run', 'not_logged_in']);
+  assert.ok(ls.some((e) => e.stage === 'strategy' && e.ok === false), r.stdout);
+  assert.deepEqual(lines(fs.readFileSync(final.events, 'utf8')), ls);
+});
+
+test('--events: a valid saved session emits strategy saved and saved', { skip: !havePw }, async () => {
+  const host = new URL(base).host;
+  const dir = path.join(home, 'sessions', host.replace(/[^A-Za-z0-9._-]/g, '_'));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'default.json'), JSON.stringify({
+    cookies: [{ name: 'sid', value: 'good', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [],
+  }));
+  const r = await run('login', base + '/app/home', '--no-window', '--no-browser', '--events', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  const ls = lines(r.stdout);
+  assert.equal(ls.pop().ok, true);
+  assert.deepEqual(ls.map((e) => e.stage), ['run', 'strategy', 'saved']);
+  assert.equal(ls[1].name, 'saved');
+  await run('logout', base);
+});
+
+test('--events: a browser that never opens exits 5 with window_failed', { skip: !havePw }, async () => {
+  const pwDir = path.dirname(require.resolve('playwright', { paths: [require('child_process').execSync('npm root -g').toString().trim()] }));
+  const e = { ...env, PATH: path.dirname(process.execPath), ANYSSO_BROWSER: path.join(__dirname, 'fixtures', 'fake-browser.js'),
+    FAKE_BROWSER_MODE: 'noport', ANYSSO_PORT_WAIT_MS: '500', ANYSSO_TEST_NOT_WSL: '1', ANYSSO_PLAYWRIGHT_DIR: pwDir };
+  const r = await runWith(e, 'login', base + '/app/home', '--fresh', '--no-browser', '--timeout', '5', '--events', '--json');
+  assert.equal(r.status, 5, r.stderr);
+  const ls = lines(r.stdout);
+  assert.equal(ls.at(-1).stage, 'window_failed');
+  assert.ok(ls.some((x) => x.stage === 'browser_tried' && x.name === 'custom'), r.stdout);
+});
+
+test('doctor names the browser of the login window', async () => {
+  const r = await runWith({ ...env, HOME: home, USERPROFILE: home }, 'doctor');
+  assert.match(r.stdout, /^(ok  |MISS) login window: /m);
 });
