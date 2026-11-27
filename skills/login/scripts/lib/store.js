@@ -73,4 +73,4 @@ function setConsent(on) {
   writeConfig(cfg);
 }
 
-module.exports = { HOME, sessionFile, profileDir, saveSession, loadSession, listSessions, removeSession, hasConsent, setConsent };
+module.exports = { HOME, safe, sessionFile, profileDir, saveSession, loadSession, listSessions, removeSession, hasConsent, setConsent };
