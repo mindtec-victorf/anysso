@@ -5,7 +5,10 @@
  * and AI agents. The order of attempts for `anysso login` is documented in skills/login/SKILL.md.
  *
  * stdout carries only machine-readable output (a path, a header, a jar); logs go to stderr.
- * Exit codes: 0 ok · 1 not logged in / login failed · 2 usage · 3 missing dependency.
+ * Exit codes: 0 ok · 1 not logged in or unexpected error · 2 usage · 3 missing dependency ·
+ * 4 no browser for the login window · 5 the window did not open · 6 the user closed the window ·
+ * 7 timeout · 8 verify rejected the session · 9 WSL needs networkingMode=mirrored.
+ * With --events, each step is also a JSON line on stdout (and in ~/.anysso/runs/<host>_<account>.ndjson).
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,12 +17,14 @@ const P = require('./lib/pure');
 const store = require('./lib/store');
 const cookies = require('./lib/cookies');
 const config = require('./lib/config');
+const { EXIT, StageError, createEvents, runFile } = require('./lib/events');
 
 const VERSION = require('../../../package.json').version;
 const MIN_NODE = [22, 13]; // node:sqlite (browser cookie import) needs this release
 const DEFAULT_WINDOW_SIZE = '520x720'; // narrow enough to read as a popup, tall enough for most SSO forms
 const MAX_BROWSER_SESSIONS = 3; // browser sessions tried per login; more would slow a failing login
 const DEFAULT_TIMEOUT_S = 300; // a human signs in, MFA included
+const BUSY_POLL_MS = 1000; // how often a waiting login checks whether the other window closed
 const log = (m) => process.stderr.write('anysso: ' + m + '\n');
 
 const HELP = `anysso ${VERSION} — log in once, reuse the session anywhere
@@ -50,7 +55,9 @@ Login options:
   --user <name>          test-user alias for a parameterized login route (from the config's "users")
   --verify <path|url>    after a login succeeds, open it in a fresh headless context and accept only if it
                          stays on the target, off a login route, without a password field (config key: verify)
-  --json                 print {"file","source","strategy","host","account","trail","landed","hints"} instead of the path
+  --json                 print {"file","source","strategy","host","account","trail","landed","hints","events"} instead of the path
+  --events               also print one JSON line per step (run, strategy, busy, browser_found, window_open,
+                         waiting_login, logged_in, saved, or the failing stage) before the result
 `;
 
 function parse(argv) {
@@ -61,7 +68,7 @@ function parse(argv) {
       'no-browser': { type: 'boolean' }, 'no-window': { type: 'boolean' }, site: { type: 'string', multiple: true },
       'logged-in': { type: 'string' }, timeout: { type: 'string' }, 'window-size': { type: 'string' }, title: { type: 'string' }, insecure: { type: 'boolean' },
       config: { type: 'string' }, user: { type: 'string' }, verify: { type: 'string' }, file: { type: 'string' }, yes: { type: 'boolean' },
-      json: { type: 'boolean' }, format: { type: 'string' }, all: { type: 'boolean' }, revoke: { type: 'boolean' },
+      json: { type: 'boolean' }, events: { type: 'boolean' }, format: { type: 'string' }, all: { type: 'boolean' }, revoke: { type: 'boolean' },
       'forget-window': { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     },
   });
@@ -93,6 +100,21 @@ function timeoutOf(raw, site) {
 
 // --- login ---
 async function login(u, o) {
+  const ev = createEvents({ file: runFile(store.HOME(), u.host, o.account), stdout: !!o.events });
+  ev.emit('run', true, { host: u.host, account: o.account, events: ev.file });
+  try {
+    return await loginSteps(u, o, ev);
+  } catch (e) {
+    if (!e.emitted) {
+      const stage = e.stage || (e.exitCode === 2 ? 'usage' : e.exitCode === 3 ? 'missing_dependency' : 'error');
+      ev.emit(stage, false, { message: String(e.message).split('\n')[0], ...(e.data || {}) });
+    }
+    throw e;
+  }
+}
+
+async function loginSteps(u, o, ev) {
+  const emit = ev.emit;
   const size = windowSizeOf(o['window-size']);
   const B = require('./lib/browser');
   const url = u.href;
@@ -122,11 +144,12 @@ async function login(u, o) {
     if (trail.length) log('trail: ' + trail.join(' \u2192 '));
   };
   // With --json a failure still prints what the agent needs to adapt: the trail, the landing and hints.
-  const failJson = (error, landed = null) => {
-    if (o.json) process.stdout.write(JSON.stringify({ ok: false, error, host, account: o.account, trail, landed, hints }) + '\n');
+  const failJson = (error, landed = null, stage = 'error') => {
+    if (o.json) process.stdout.write(JSON.stringify({ ok: false, stage, error, host, account: o.account, trail, landed, hints, events: ev.file }) + '\n');
   };
   // Returns 0 once saved, or null when --verify rejects the session (nothing is saved).
-  const done = async (state, source, tokens, r = {}) => {
+  // `name` is the strategy (saved | route | browser_cookies | window) for the events.
+  const done = async (state, source, tokens, r = {}, name) => {
     const saved = P.filterState(state, sites);
     (r.trail || []).forEach((e) => P.pushTrail(trail, e));
     if (verifyUrl) {
@@ -134,17 +157,20 @@ async function login(u, o) {
       if (!v.ok) {
         log(`verify failed: ${verifyRaw} landed on ${v.landed}`);
         addHint(P.hintHandshake({ trail: r.trail || [], host }));
+        emit('strategy', false, { name, reason: 'verify_failed', landed: v.landed });
         return null;
       }
     }
+    emit('strategy', true, { name, source });
     // Keep tokens captured earlier; a plain revisit may send none, and an old bearer beats none.
     const all = [...prevTokens, ...(tokens || [])];
     const merged = all.filter((t, i) => all.lastIndexOf(t) === i); // dedup, keep freshest position
     if (merged.length) saved.tokens = merged;
     const file = store.saveSession(host, o.account, saved);
+    emit('saved', true, { file, verified: !!verifyUrl });
     log(`logged in to ${host} via ${source}` + (tokens && tokens.length ? ` (+${tokens.length} bearer token${tokens.length > 1 ? 's' : ''})` : ''));
     report();
-    process.stdout.write((o.json ? JSON.stringify({ ok: true, file, source, strategy: source, host, account: o.account, trail, landed: r.landed || null, hints }) : file) + '\n');
+    process.stdout.write((o.json ? JSON.stringify({ ok: true, file, source, strategy: source, host, account: o.account, trail, landed: r.landed || null, hints, events: ev.file }) : file) + '\n');
     return 0;
   };
   const learn = (hosts) => hosts.forEach((h) => sites.add(P.siteOf(h)));
@@ -155,21 +181,23 @@ async function login(u, o) {
   learn(first.hosts);
   if (first.status === 'logged') {
     if (!saved) log('warning: the page loaded without any session — it may not require login, or pass --logged-in <css>');
-    const c = await done(first.state, saved ? 'saved session' : 'no login needed', first.tokens, first);
+    const c = await done(first.state, saved ? 'saved session' : 'no login needed', first.tokens, first, 'saved');
     if (c !== null) return c;
   } else {
     (first.trail || []).forEach((e) => P.pushTrail(trail, e));
     if (saved) log('saved session expired');
+    emit('strategy', false, { name: 'saved', reason: saved ? 'expired' : 'no saved session' });
   }
 
   // 2. a parameterized login route from the config that authenticates on visit (dev/test routes)
   if (site.login && site.login.route) {
     const r = config.resolveLogin(cfg, site, o.user, url, host, u.hostname);
-    if (r.blocked) log('config login route not used: ' + r.blocked);
+    if (r.blocked) { log('config login route not used: ' + r.blocked); emit('strategy', false, { name: 'route', reason: r.blocked }); }
     else if (r.mode === 'route') {
       const p = await B.probe(url, { visitFirst: r.url, selector, insecure });
       learn(p.hosts);
-      if (p.status === 'logged') { const c = await done(p.state, 'config login route', p.tokens, p); if (c !== null) return c; }
+      if (p.status === 'logged') { const c = await done(p.state, 'config login route', p.tokens, p, 'route'); if (c !== null) return c; }
+      else emit('strategy', false, { name: 'route', reason: p.status });
       log('config login route did not log in (' + p.status + ')');
     }
   }
@@ -178,33 +206,66 @@ async function login(u, o) {
   if (!o['no-browser']) {
     if (!store.hasConsent()) {
       log('tip: run `anysso consent` once to reuse the login you already have in your browser');
+      emit('strategy', false, { name: 'browser_cookies', reason: 'no consent (anysso consent)' });
     } else {
       const sources = cookies.readSessions([...sites], { log });
-      if (!sources.length) log(`no browser session found for ${[...sites].join(', ')}`);
+      if (!sources.length) { log(`no browser session found for ${[...sites].join(', ')}`); emit('strategy', false, { name: 'browser_cookies', reason: 'no browser session' }); }
       for (const src of sources.slice(0, MAX_BROWSER_SESSIONS)) {
         const r = await B.probe(url, { cookies: src.cookies, selector, insecure });
-        if (r.status === 'logged') { const c = await done(r.state, `${src.browser} session`, r.tokens, r); if (c !== null) return c; }
+        if (r.status === 'logged') { const c = await done(r.state, `${src.browser} session`, r.tokens, r, 'browser_cookies'); if (c !== null) return c; }
+        else emit('strategy', false, { name: 'browser_cookies', reason: `${src.browser}: ${r.status}` });
         log(`${src.browser} session did not log in (${r.status})`);
       }
     }
   }
 
   // 4. login window
-  if (o['no-window']) { log(`not logged in to ${host} and --no-window was given`); report(); failJson('not logged in and --no-window was given'); return 1; }
+  if (o['no-window']) {
+    log(`not logged in to ${host} and --no-window was given`); report();
+    emit('not_logged_in', false, { reason: '--no-window' });
+    failJson('not logged in and --no-window was given', null, 'not_logged_in');
+    return EXIT.not_logged_in;
+  }
   const timeoutMs = timeoutOf(o.timeout, site) * 1000;
   const hasStart = !!(site.login && site.login.start);
+  const { acquireLock } = require('./lib/appwindow');
+  const t0 = Date.now();
+  let lock = acquireLock(host);
   let w;
   try {
-    w = await B.loginWindow(url, { selector, insecure, timeoutMs, log, size, afterLogin: site.afterLogin, start: site.login && site.login.start, title: o.title });
+    if (lock.busy) { // one login window at a time: wait for the other, then retry its session first
+      emit('busy', false, lock.busy);
+      log(`another login window is open (${lock.busy.host}, pid ${lock.busy.pid}) — waiting for it`);
+      while ((lock = acquireLock(host)).busy) {
+        if (Date.now() - t0 > timeoutMs) throw new StageError('timeout', `another login window stayed open for ${Math.round(timeoutMs / 1000)}s`, { busy: lock.busy });
+        await new Promise((r) => setTimeout(r, BUSY_POLL_MS));
+      }
+      const again = store.loadSession(host, o.account);
+      if (again) {
+        const p = await B.probe(url, { state: again, selector, insecure });
+        if (p.status === 'logged') { const c = await done(p.state, 'saved session', p.tokens, p, 'saved'); if (c !== null) return c; }
+      }
+    }
+    w = await B.loginWindow(url, { selector, insecure, timeoutMs: Math.max(1000, timeoutMs - (Date.now() - t0)), log, size, afterLogin: site.afterLogin, start: site.login && site.login.start, title: o.title, emit });
   } catch (e) {
     report(e.trail);
     if (e.last) addHint(P.hintOwnLoginForm({ state: e.last.state, host, hasStart }));
-    failJson(String(e.message).split('\n')[0], e.last && e.last.url ? P.pagePath(e.last.url) : null);
+    const stage = e.stage || 'error';
+    emit(stage, false, { message: String(e.message).split('\n')[0], ...(e.data || {}) });
+    e.emitted = true;
+    failJson(String(e.message).split('\n')[0], e.last && e.last.url ? P.pagePath(e.last.url) : null, stage);
     throw e;
+  } finally {
+    if (lock.release) lock.release();
   }
   learn(w.hosts);
-  const c = await done(w.state, 'login window', w.tokens, w);
-  if (c === null) { report(); failJson('verify rejected the session', w.landed || null); return 1; }
+  const c = await done(w.state, 'login window', w.tokens, w, 'window');
+  if (c === null) {
+    report();
+    emit('verify_failed', false, { landed: w.landed || null });
+    failJson('verify rejected the session', w.landed || null, 'verify_failed');
+    return EXIT.verify_failed;
+  }
   return c;
 }
 
@@ -240,7 +301,16 @@ function status() {
 }
 
 function logout(arg, o) {
-  if (o['forget-window']) { fs.rmSync(path.join(store.HOME(), 'profile'), { recursive: true, force: true }); log('login window profile removed'); }
+  if (o['forget-window']) {
+    const home = store.HOME();
+    for (const d of (fs.existsSync(home) ? fs.readdirSync(home) : []).filter((n) => /^profile/.test(n))) fs.rmSync(path.join(home, d), { recursive: true, force: true });
+    if (cookies.isWsl()) { // the WSL login window keeps its profiles on the Windows side
+      const W = require('./lib/appwindow');
+      const lad = W.winVar('LOCALAPPDATA');
+      if (lad) for (const s of ['', '-chrome', '-custom']) W.cmd('rmdir', '/s', '/q', lad + '\\anysso' + s);
+    }
+    log('login window profiles removed');
+  }
   if (o.all) { fs.rmSync(path.join(store.HOME(), 'sessions'), { recursive: true, force: true }); log('all sessions removed'); return 0; }
   if (!arg) { if (o['forget-window']) return 0; throw usage('missing <url|host> (or --all)'); }
   const host = targetOf(arg).host;
@@ -274,6 +344,16 @@ function doctor() {
   srcs.forEach((s) => { by[s.browser] = (by[s.browser] || 0) + 1; });
   ok(srcs.length > 0, 'browser profiles: ' + (Object.entries(by).map(([b, n]) => `${b} (${n})`).join(', ') || 'none readable'));
   if (process.platform === 'win32' || cookies.isWsl()) process.stdout.write('info Chromium-family cookies on Windows are not readable (see README); Firefox-family and the login window work\n');
+  const W = require('./lib/appwindow');
+  const cands = W.listCandidates();
+  if (cands.length) ok(true, `login window: ${cands[0].name} (${cands[0].exe})`);
+  else {
+    let osRelease = null;
+    try { osRelease = fs.readFileSync('/etc/os-release', 'utf8'); } catch (_) { /* not Linux */ }
+    const h = P.installHint({ platform: process.platform, wsl: cookies.isWsl(), osRelease });
+    ok(false, `login window: no Chrome or Edge — install: ${h.cmd || h.url}`);
+  }
+  if (cookies.isWsl()) ok(W.wslMirroredNow(), 'WSL networkingMode=mirrored (the login window runs in the Windows browser)');
   ok(store.hasConsent(), 'consent to read browser cookies' + (store.hasConsent() ? '' : ' — anysso consent'));
   if (process.platform === 'linux' && !cookies.isWsl()) ok(!!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY), 'display for the login window');
   process.stdout.write('info state dir: ' + store.HOME() + '\n');

@@ -30,7 +30,8 @@ function loadSqlite() {
 const openSqlite = (file) => new (loadSqlite().DatabaseSync)(file, { readOnly: true });
 const sqliteAvailable = () => !!loadSqlite();
 
-const isWsl = () => process.platform === 'linux' && /microsoft/i.test(os.release());
+// ANYSSO_TEST_NOT_WSL: tests only, to exercise the non-WSL paths on a WSL machine.
+const isWsl = () => !process.env.ANYSSO_TEST_NOT_WSL && process.platform === 'linux' && /microsoft/i.test(os.release());
 
 function children(dir) {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name)); }

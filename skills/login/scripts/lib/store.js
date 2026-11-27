@@ -2,8 +2,11 @@
 /**
  * Local state under ~/.anysso (override: ANYSSO_HOME):
  *   sessions/<host>/<account>.json  Playwright storageState, mode 0600
- *   profile/                        the AnySSO login window's own browser profile (keeps the
- *                                   identity provider session, so the next login is one click)
+ *   profile-<browser>/              the login window's own browser profile (keeps the identity
+ *                                   provider session, so the next login is one click; on WSL it
+ *                                   lives in %LOCALAPPDATA%\anysso on the Windows side)
+ *   runs/<host>_<account>.ndjson    the stage events of the latest login for that host
+ *   locks/window.lock               the login window in use (one at a time)
  *   config.json                     consent flags
  * shortcut: sessions are plain files protected by permissions (like ~/.aws or Playwright's own
  * storageState); upgrade to the OS keyring if a user needs encryption at rest.
@@ -21,7 +24,6 @@ function ensureDir(d) {
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
 const sessionFile = (host, account = 'default') => path.join(HOME(), 'sessions', safe(host), safe(account) + '.json');
-const profileDir = () => ensureDir(path.join(HOME(), 'profile'));
 
 function saveSession(host, account, state) {
   const f = sessionFile(host, account);
@@ -73,4 +75,4 @@ function setConsent(on) {
   writeConfig(cfg);
 }
 
-module.exports = { HOME, safe, sessionFile, profileDir, saveSession, loadSession, listSessions, removeSession, hasConsent, setConsent };
+module.exports = { HOME, safe, sessionFile, saveSession, loadSession, listSessions, removeSession, hasConsent, setConsent };
