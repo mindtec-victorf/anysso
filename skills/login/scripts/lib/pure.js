@@ -138,23 +138,6 @@ function isLoginUrl(url) {
   try { return LOGIN_PATH.test(new URL(url).pathname); } catch (_) { return false; }
 }
 
-/**
- * Classify one page snapshot during login detection:
- *   'logged'    — on the target host and off any login screen
- *   'login'     — on the target host but on a login screen
- *   'elsewhere' — on another host (identity provider, SSO portal, about:blank)
- * With `loggedInSelector` the caller's explicit signal wins over the heuristic.
- */
-function classify({ url, targetHost, hasPassword = false, selectorFound = null, httpStatus = null }) {
-  let u;
-  try { u = new URL(url); } catch (_) { return 'elsewhere'; }
-  if (!/^https?:$/.test(u.protocol) || u.host !== targetHost) return 'elsewhere';
-  // 401/403 on the page itself means "sign in first", even when it shows no password field.
-  if (httpStatus === 401 || httpStatus === 403) return 'login';
-  if (selectorFound !== null) return selectorFound ? 'logged' : 'login';
-  return hasPassword || isLoginUrl(url) ? 'login' : 'logged';
-}
-
 /** host+pathname of an http(s) URL, or null. Never the query or fragment: they can carry tokens. */
 function pagePath(url) {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.host + u.pathname : null; } catch (_) { return null; }
@@ -409,6 +392,6 @@ function windowTitlePattern(title) {
 module.exports = {
   browserCandidates, installHint, wslMirrored, windowTitlePattern,
   siteOf, resolveAfterLogin, parseWindowSize, nodeAtLeast, hostGlob, matchSite, isPrivateHost, isDenylisted, userRoute, forbiddenKeys, centerBox,
-  isLoopback, isLoginUrl, classify, pagePath, pushTrail, addTrail, resolveVerify, hintOwnLoginForm, hintHandshake, cookieMatchesUrl, cookieHeader, netscapeJar,
+  isLoopback, isLoginUrl, pagePath, pushTrail, addTrail, resolveVerify, hintOwnLoginForm, hintHandshake, cookieMatchesUrl, cookieHeader, netscapeJar,
   isJwt, bearerOf, findToken, filterState, chromiumKey, chromiumDecrypt, chromiumExpiry, firefoxExpiry, sameSite,
 };

@@ -91,15 +91,7 @@ test('centerBox centers and clamps to the work area', () => {
   assert.deepEqual(P.centerBox({ x: 0, y: 0, width: 400, height: 600 }, 520, 720), { width: 400, height: 600, left: 0, top: 0 });
 });
 
-test('classify: target host, login screens, identity provider', () => {
-  const t = 'app.example.com';
-  assert.equal(P.classify({ url: 'https://app.example.com/dashboard', targetHost: t }), 'logged');
-  assert.equal(P.classify({ url: 'https://app.example.com/login?next=/', targetHost: t }), 'login');
-  assert.equal(P.classify({ url: 'https://app.example.com/home', targetHost: t, hasPassword: true }), 'login');
-  assert.equal(P.classify({ url: 'https://login.microsoftonline.com/common/oauth2/authorize', targetHost: t }), 'elsewhere');
-  assert.equal(P.classify({ url: 'about:blank', targetHost: t }), 'elsewhere');
-  assert.equal(P.classify({ url: 'https://app.example.com/login', targetHost: t, selectorFound: true }), 'logged');
-  assert.equal(P.classify({ url: 'https://app.example.com/home', targetHost: t, selectorFound: false }), 'login');
+test('isLoginUrl recognises identity-provider endpoints', () => {
   assert.equal(P.isLoginUrl('https://kc.example.com/realms/x/protocol/openid-connect/auth'), true);
   assert.equal(P.isLoginUrl('https://app.example.com/authors'), false);
 });
@@ -230,14 +222,6 @@ test('hint decisions: own login form needs no login.start; handshake needs a tar
   assert.match(P.hintHandshake({ trail: ['app.test/gate/callback', 'idp.test/x'], host: 'app.test' }), /did not authorize/);
   assert.equal(P.hintHandshake({ trail: ['app.test/auth', 'app.test/err'], host: 'app.test' }), null); // last target page is not a handshake
   assert.equal(P.hintHandshake({ trail: ['app.test/author'], host: 'app.test' }), null);
-});
-
-test('classify: 401/403 on the target means sign in first', () => {
-  const base = { url: 'https://app.example.com/', targetHost: 'app.example.com' };
-  assert.equal(P.classify({ ...base, httpStatus: 401 }), 'login');
-  assert.equal(P.classify({ ...base, httpStatus: 403 }), 'login');
-  assert.equal(P.classify({ ...base, httpStatus: 200 }), 'logged');
-  assert.equal(P.classify({ ...base, httpStatus: 401, url: 'https://idp.example.com/' }), 'elsewhere');
 });
 
 // --- login window: browser candidates, install hints, WSL mirrored, window title pattern ---

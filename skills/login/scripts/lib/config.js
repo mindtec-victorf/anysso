@@ -80,16 +80,22 @@ function validate(config) {
     const site = JSON.stringify(s.match);
     if (s.afterLogin !== undefined && (typeof s.afterLogin !== 'string' || !s.afterLogin)) problems.push(`${at}.afterLogin must be a non-empty string (a path or an absolute URL) — site ${site}`);
     if (s.timeout !== undefined && !(typeof s.timeout === 'number' && Number.isFinite(s.timeout) && s.timeout > 0)) problems.push(`${at}.timeout must be a positive number of seconds — site ${site}`);
-    if (s.verify !== undefined) {
-      if (typeof s.verify !== 'string' || !s.verify) problems.push(`${at}.verify must be a non-empty string (a path or a URL on the target) — site ${site}`);
-      else {
-        // An absolute URL must stay on a host the entry matches; a path always resolves to the target.
-        let u = null;
-        try { u = new URL(s.verify, 'http://relative.invalid'); } catch (_) { problems.push(`${at}.verify is not a valid path or URL — site ${site}`); }
-        const pats = Array.isArray(s.match) ? s.match : [s.match];
-        if (u && u.host !== 'relative.invalid' && !pats.some((p) => typeof p === 'string' && P.hostGlob(p, u.host, u.hostname))) problems.push(`${at}.verify must resolve to the target origin (${u.host} is not matched by ${at}.match) — site ${site}`);
-      }
+    for (const key of ['verify', 'check']) {
+      if (s[key] === undefined) continue;
+      if (typeof s[key] !== 'string' || !s[key]) { problems.push(`${at}.${key} must be a non-empty string (a path or a URL on the target) — site ${site}`); continue; }
+      let u = null;
+      try { u = new URL(s[key], 'http://relative.invalid'); } catch (_) { problems.push(`${at}.${key} is not a valid path or URL — site ${site}`); }
+      const pats = Array.isArray(s.match) ? s.match : [s.match];
+      if (u && u.host !== 'relative.invalid' && !pats.some((p) => typeof p === 'string' && P.hostGlob(p, u.host, u.hostname))) problems.push(`${at}.${key} must resolve to the target origin (${u.host} is not matched by ${at}.match) — site ${site}`);
     }
+    for (const key of ['loggedIn', 'loggedOut']) {
+      const m = s[key];
+      if (m === undefined || (typeof m === 'string' && m)) continue;
+      const okObject = m && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).length && Object.keys(m).every((k) => ['selector', 'text'].includes(k) && typeof m[k] === 'string' && m[k]);
+      if (!okObject) problems.push(`${at}.${key} must be a CSS selector or an object with "selector" and/or "text" — site ${site}`);
+    }
+    if (s.probe !== undefined && !['auto', 'http', 'browser'].includes(s.probe)) problems.push(`${at}.probe must be "auto", "http" or "browser" — site ${site}`);
+    if (s.ttl !== undefined && !(typeof s.ttl === 'number' && Number.isFinite(s.ttl) && s.ttl >= 0)) problems.push(`${at}.ttl must be a number of seconds >= 0 — site ${site}`);
     if (s.insecure !== undefined && typeof s.insecure !== 'boolean') problems.push(`${at}.insecure must be true or false — site ${site}`);
   }
   return { config: problems.length ? null : config, problems };
