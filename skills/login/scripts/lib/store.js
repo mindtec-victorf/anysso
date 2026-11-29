@@ -7,6 +7,7 @@ const SEED_KEY = '__anysso_seeded';
 const LOCK_POLL_MS = 50;
 const LOCK_BEAT_MS = 2000;
 const LOCK_STALE_MS = 10000;
+const TRANSIENT = new Set(['ENOENT', 'EPERM', 'EBUSY', 'EACCES']);
 
 /** Root folder of everything AnySSO keeps on disk. */
 const HOME = () => process.env.ANYSSO_HOME || path.join(os.homedir(), '.anysso');
@@ -134,25 +135,25 @@ function tryCreate(file, token) {
     fs.linkSync(tmp, file);
     return true;
   } catch (e) {
-    if (e.code === 'EEXIST') return false;
+    if (e.code === 'EEXIST' || TRANSIENT.has(e.code)) return false;
     throw e;
   } finally {
-    fs.rmSync(tmp, { force: true });
+    fs.rmSync(tmp, { force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
 function readOrNull(file) {
-  try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (TRANSIENT.has(e.code)) return null; throw e; }
 }
 
 function takeOverStale(file, seen) {
   const parked = `${file}.${unique()}.stale`;
-  try { fs.renameSync(file, parked); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  try { fs.renameSync(file, parked); } catch (e) { if (TRANSIENT.has(e.code)) return; throw e; }
   const moved = readOrNull(parked);
   if (moved !== seen) {
-    try { fs.linkSync(parked, file); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try { fs.linkSync(parked, file); } catch (e) { if (e.code !== 'EEXIST' && !TRANSIENT.has(e.code)) throw e; }
   }
-  fs.rmSync(parked, { force: true });
+  fs.rmSync(parked, { force: true, maxRetries: 5, retryDelay: 20 });
 }
 
 /** Runs fn while holding the lock of one session, so only one process builds or checks it at a time. */
@@ -181,7 +182,7 @@ async function withLock(host, account, fn, { timeoutMs }) {
     return await fn();
   } finally {
     clearInterval(beat);
-    if (readOrNull(file) === token) fs.rmSync(file, { force: true });
+    if (readOrNull(file) === token) fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
