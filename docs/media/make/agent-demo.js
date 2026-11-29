@@ -1,8 +1,4 @@
 'use strict';
-// Regenerates docs/media/agent.gif: an AI agent signs in with AnySSO and screenshots the demo app.
-//   NODE_PATH=$(npm root -g) PATH=$(dirname $(which playwright)):$PATH node docs/media/make/agent-demo.js
-// Needs Playwright + Chromium and ffmpeg (FFMPEG=/path/to/ffmpeg to override).
-// Everything shown is real: the CLI and Playwright run headless (--no-window) against the fake Acme app.
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { chromium } = require('playwright');
@@ -16,7 +12,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-agent-'));
 const home = path.join(tmp, '.anysso');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// The CLI must run in a child process: the fake app lives in this one.
 const run = (cmd, args) => new Promise((resolve) => {
   const p = require('child_process').spawn(cmd, args, { cwd: tmp, env: { ...process.env, ANYSSO_HOME: home, ANYSSO_NO_NATIVE: '1' } });
   let o = '', e = ''; p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; });
@@ -57,20 +52,18 @@ async function type(e,pre,txt,ms){let s='';for(const ch of txt){s+=ch;e.innerHTM
   const server = createApp();
   await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
   try {
-    // 1. Real login, never opens a window.
     const loginArgs = ['login', `${U}/app`, '--config', 'sites.json', '--user', 'alice', '--title', 'Screenshot the Acme CRM dashboard', '--verify', '/app', '--no-window', '--json'];
     const login = await run(process.execPath, [CLI, ...loginArgs]);
     if (login.code !== 0) throw new Error('login failed: ' + login.out + login.err);
     let res; try { res = JSON.parse(login.out); } catch (_) { throw new Error(login.out + login.err); }
-    // 2. Real headless screenshot using the saved storageState.
-    const shotArgs = [`--load-storage=${res.file}`, '--viewport-size=760,440', `${U}/app`, path.join(tmp, 'dashboard.png')];
+    const shotArgs = [`--load-storage=${res.files.state}`, '--viewport-size=760,440', `${U}/app`, path.join(tmp, 'dashboard.png')];
     const shot = await run('playwright', ['screenshot', ...shotArgs]);
     if (shot.code !== 0) throw new Error('screenshot failed: ' + shot.out);
     const img = 'data:image/png;base64,' + fs.readFileSync(path.join(tmp, 'dashboard.png')).toString('base64');
 
     const hide = (s) => s.split(home).join('~/.anysso');
     const shown = JSON.stringify(res, null, 2).split('\n').map(hide).map(esc).map((l) =>
-      /^\s*"(ok|strategy|trail|landed)"/.test(l) ? l.replace(/^(\s*)(.*)$/, '$1<span class="h">$2</span>') : l);
+      /^\s*"(ok|method|trail|landed)"/.test(l) ? l.replace(/^(\s*)(.*)$/, '$1<span class="h">$2</span>') : l);
     const html = path.join(tmp, 'agent.html');
     fs.writeFileSync(html, page({
       user: 'Take a screenshot of my Acme CRM dashboard.',
@@ -84,7 +77,7 @@ async function type(e,pre,txt,ms){let s='';for(const ch of txt){s+=ch;e.innerHTM
     }));
 
     const W = 900, H = 600;
-    const browser = await chromium.launch(); // headless by default
+    const browser = await chromium.launch();
     const ctx = await browser.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: tmp, size: { width: W, height: H } } });
     const p = await ctx.newPage();
     await p.goto('file://' + html);

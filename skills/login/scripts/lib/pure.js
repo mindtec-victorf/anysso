@@ -1,24 +1,15 @@
 'use strict';
-/**
- * Pure helpers (no I/O, no browser) — everything here is covered by test/pure.test.js.
- */
 const crypto = require('crypto');
 const path = require('path');
 
-/** IPv4/IPv6 literal or single-label host (localhost, intranet names). */
+/** Whether a host is an IP literal or a single-label name. */
 function isBareHost(host) {
   return /^[\d.]+$/.test(host) || host.includes(':') || !host.includes('.');
 }
 
-// Second-level labels that act as part of the public suffix under a 2-letter country TLD (co.uk).
 const SECOND_LEVEL_LABELS = ['ac', 'co', 'com', 'coop', 'edu', 'gob', 'gov', 'int', 'ltd', 'mil', 'net', 'nom', 'org', 'plc', 'sch'];
 
-/**
- * Registrable site of a host ("app.login.example.com" -> "example.com"), used to pick which
- * browser cookies belong to a target.
- * shortcut: no Public Suffix List — a 2-letter TLD under one of SECOND_LEVEL_LABELS counts as the
- * public suffix; upgrade to a PSL if a real site hits a case this misses.
- */
+/** Registrable site of a host. */
 function siteOf(host) {
   host = String(host).toLowerCase().replace(/^\./, '').replace(/:\d+$/, '');
   if (isBareHost(host)) return host;
@@ -28,11 +19,7 @@ function siteOf(host) {
   return labels.length <= keep ? host : labels.slice(-keep).join('.');
 }
 
-/**
- * Resolve a site's `afterLogin` (a path or an absolute URL) against the target URL. `{origin}` in it
- * stands for the target's origin, for portals that open a system from a URL parameter. Returns the
- * absolute URL, or null when it is not on the same registrable site as the target.
- */
+/** Resolves a site's afterLogin against the target URL. */
 function resolveAfterLogin(afterLogin, targetUrl) {
   try {
     const t = new URL(targetUrl);
@@ -41,16 +28,16 @@ function resolveAfterLogin(afterLogin, targetUrl) {
   } catch (_) { return null; }
 }
 
-/** Parse "WxH" (e.g. "520x720") into { width, height }, or null when malformed or out of range. */
+/** Parses a WxH window size. */
 function parseWindowSize(s) {
   const m = /^(\d{2,5})x(\d{2,5})$/i.exec(String(s).trim());
   if (!m) return null;
   const width = +m[1], height = +m[2];
   return width >= MIN_WINDOW_SIDE && height >= MIN_WINDOW_SIDE ? { width, height } : null;
 }
-const MIN_WINDOW_SIDE = 200; // below this, browsers clamp the window and the page is unusable
+const MIN_WINDOW_SIDE = 200;
 
-/** True when `version` ("22.13.1") is at least `min` ([22, 13]) on major, then minor. */
+/** Whether a Node version is at least the minimum. */
 function nodeAtLeast(version, min) {
   const [major, minor] = String(version).split('.').map(Number);
   return major > min[0] || (major === min[0] && minor >= min[1]);
@@ -58,17 +45,13 @@ function nodeAtLeast(version, min) {
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A host glob where `*` is any run of chars (`*.test.example.com`, `app-*.example.com:8080`). */
+/** Whether any host matches a glob pattern. */
 function hostGlob(pattern, ...candidates) {
   const re = new RegExp('^' + pattern.split('*').map(escapeRe).join('.*') + '$', 'i');
   return candidates.some((c) => re.test(c));
 }
 
-/**
- * The first site entry in `config.sites` whose `match` (a host/port, a hostname, or a glob of
- * either — string or array) fits the target. Matches against both host (with port) and hostname,
- * so `localhost:8080` and `*.test.example.com` both work. Returns null when nothing matches.
- */
+/** Finds the site entry that matches the target. */
 function matchSite(config, host, hostname) {
   for (const site of (config && config.sites) || []) {
     const pats = Array.isArray(site.match) ? site.match : [site.match];
@@ -77,26 +60,22 @@ function matchSite(config, host, hostname) {
   return null;
 }
 
-/**
- * True for hosts a parameterized login route may target by default: localhost, *.localhost,
- * *.local, 127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, *.test, and bare
- * single-label names (intranet hosts).
- */
+/** Whether a host is private enough for a test login route. */
 function isPrivateHost(hostname) {
   const h = String(hostname).replace(/^\[|\]$/g, '').toLowerCase();
-  if (isLoopback(h) || h.endsWith('.test') || (!h.includes('.') && !h.includes(':'))) return true; // bare intranet name
+  if (isLoopback(h) || h.endsWith('.test') || (!h.includes('.') && !h.includes(':'))) return true;
   const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
   if (!m) return false;
   const a = +m[1], b = +m[2];
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a === 127;
 }
 
-/** host is on the config's production denylist (globs over host and hostname). */
+/** Whether a host is on the config denylist. */
 function isDenylisted(config, host, hostname) {
   return ((config && config.denylist) || []).some((p) => hostGlob(p, host, hostname));
 }
 
-/** Substitute {user} in a login route with the id behind `alias` in `users`; validate the pairing. */
+/** Fills the login route with the id of a test user. */
 function userRoute(route, users, alias) {
   if (!route.includes('{user}')) return route;
   if (!alias) { const e = new Error('this login route needs a user: pass --user <name> (one of: ' + Object.keys(users || {}).join(', ') + ')'); e.exitCode = 2; throw e; }
@@ -106,7 +85,7 @@ function userRoute(route, users, alias) {
 }
 
 const FORBIDDEN_KEY = /^(pass(word|phrase)?|secret|token|credential|pin|otp|mfa)$/i;
-/** Paths of any secret-bearing keys found anywhere in the config — a config file must never hold them. */
+/** Lists the secret-bearing keys of a config. */
 function forbiddenKeys(obj, path = '') {
   const out = [];
   if (!obj || typeof obj !== 'object') return out;
@@ -118,13 +97,13 @@ function forbiddenKeys(obj, path = '') {
   return out;
 }
 
-/** Centered box {width,height,left,top} inside a work area {x,y,width,height}. */
+/** Centers a box inside a screen work area. */
 function centerBox(work, w, h) {
   const width = Math.min(w, work.width), height = Math.min(h, work.height);
   return { width, height, left: work.x + Math.max(0, Math.round((work.width - width) / 2)), top: work.y + Math.max(0, Math.round((work.height - height) / 2)) };
 }
 
-/** localhost, *.localhost, *.local, 127.0.0.0/8, ::1 — hosts where TLS errors are ignored automatically. */
+/** Whether a host name points at this machine. */
 function isLoopback(host) {
   host = host.replace(/^\[|\]$/g, '');
   return host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
@@ -133,29 +112,26 @@ function isLoopback(host) {
 
 const LOGIN_PATH = /(^|\/)(log-?in|sign-?in|log-?on|auth|authorize|sso|oauth2?|saml2?|cas|openid-connect|adfs)(\/|$)/i;
 
-/** Path looks like a login/identity-provider endpoint (generic, language-neutral route names). */
+/** Whether a URL path is a sign-in or identity-provider endpoint. */
 function isLoginUrl(url) {
   try { return LOGIN_PATH.test(new URL(url).pathname); } catch (_) { return false; }
 }
 
-/** host+pathname of an http(s) URL, or null. Never the query or fragment: they can carry tokens. */
+/** Host and path of an http(s) URL. */
 function pagePath(url) {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.host + u.pathname : null; } catch (_) { return null; }
 }
 
-const TRAIL_MAX = 30; // enough to show a portal hand-off; the oldest entries drop first
+const TRAIL_MAX = 30;
 
-/** Append a page path to the trail unless it repeats the last one; keeps at most TRAIL_MAX entries. */
+/** Appends a page path to the trail. */
 function pushTrail(trail, entry) {
   if (entry && trail[trail.length - 1] !== entry) { trail.push(entry); if (trail.length > TRAIL_MAX) trail.shift(); }
   return trail;
 }
 const addTrail = (trail, url) => pushTrail(trail, pagePath(url));
 
-/**
- * Resolve a `verify` path or URL against the target; null unless it stays on the target's own
- * origin (the same rule as the login route).
- */
+/** Resolves a path or URL on the target's origin. */
 function resolveVerify(verify, targetUrl) {
   try {
     const t = new URL(targetUrl), u = new URL(String(verify), t);
@@ -165,14 +141,14 @@ function resolveVerify(verify, targetUrl) {
 
 const HANDSHAKE_PATH = /\/(auth|sso|callback|token)(\/|$)/i;
 
-/** Hint when the login window ended on the target's own login form and no login.start is set. */
+/** Suggests login.start when the window ended on the target's own sign-in form. */
 function hintOwnLoginForm({ state, host, hasStart }) {
   return state === 'login' && !hasStart
     ? `${host} shows its own login form; if this system is opened from a portal, set login.start to the portal's sign-in page (see SKILL.md "Adapting to a new system")`
     : null;
 }
 
-/** Hint when verify failed and the last target-host page of the trail looks like a portal hand-off. */
+/** Explains a verify failure that ended on a portal hand-off page. */
 function hintHandshake({ trail, host }) {
   const last = [...trail].reverse().find((e) => e === host || e.startsWith(host + '/'));
   return last && HANDSHAKE_PATH.test(last.slice(host.length))
@@ -180,7 +156,7 @@ function hintHandshake({ trail, host }) {
     : null;
 }
 
-/** Cookie (Playwright shape) is sent to `url` at time `now`. */
+/** Whether a cookie is sent to the URL at the given time. */
 function cookieMatchesUrl(c, url, now = Date.now() / 1000) {
   const u = new URL(url);
   const host = u.hostname.toLowerCase();
@@ -197,7 +173,7 @@ function cookieHeader(cookies, url) {
   return cookies.filter((c) => cookieMatchesUrl(c, url)).map((c) => c.name + '=' + c.value).join('; ');
 }
 
-/** Netscape cookie jar (curl -b / wget --load-cookies). */
+/** Renders cookies as a Netscape cookie jar. */
 function netscapeJar(cookies) {
   const lines = ['# Netscape HTTP Cookie File', '# Generated by anysso — contains live session secrets.'];
   for (const c of cookies) {
@@ -209,7 +185,7 @@ function netscapeJar(cookies) {
   return lines.join('\n') + '\n';
 }
 
-/** The JWT in an `Authorization: Bearer <jwt>` header, or null. */
+/** Extracts the JWT carried by an Authorization header. */
 function bearerOf(authHeader) {
   const m = /^Bearer\s+(\S+)$/i.exec(String(authHeader || ''));
   return m && isJwt(m[1]) ? m[1] : null;
@@ -221,14 +197,8 @@ function isJwt(s) {
   try { return !!JSON.parse(Buffer.from(s.split('.')[0], 'base64url').toString()).alg; } catch (_) { return false; }
 }
 
-/**
- * First bearer token found for `url` in a storageState: a JWT stored raw in localStorage, or an
- * access_token/id_token/token field inside a JSON value (oidc-client, MSAL, Auth0 SDK shapes),
- * then raw JWT cookies. Prefers access_token over id_token.
- */
+/** Finds the bearer token a session uses for the URL. */
 function findToken(state, url) {
-  // A token captured live from the flow (Authorization header) beats anything parked in storage:
-  // it is the one the real app is actually sending, and the freshest is last.
   const net = (state.tokens || []).filter(isJwt);
   if (net.length) return net[net.length - 1];
   const origin = new URL(url).origin;
@@ -239,7 +209,7 @@ function findToken(state, url) {
     if (depth > 4 || v == null) return;
     if (typeof v === 'string') {
       if (isJwt(v)) found.push({ rank: 2, v });
-      else if (/^[[{]/.test(v)) { try { walk(JSON.parse(v), depth + 1); } catch (_) { /* not JSON */ } }
+      else if (/^[[{]/.test(v)) { try { walk(JSON.parse(v), depth + 1); } catch (_) { } }
       return;
     }
     if (typeof v !== 'object') return;
@@ -255,7 +225,7 @@ function findToken(state, url) {
   return found.length ? found[0].v : null;
 }
 
-/** Keep only cookies/origins whose site is in `sites` — a saved session never carries unrelated logins. */
+/** Keeps only the cookies and origins of the given sites. */
 function filterState(state, sites) {
   const set = new Set(sites);
   const hostOf = (o) => { try { return new URL(o).hostname; } catch (_) { return ''; } };
@@ -265,15 +235,11 @@ function filterState(state, sites) {
   };
 }
 
-// --- Chromium cookie decryption (Linux "v10"/"v11", macOS "v10": AES-128-CBC) ---
 function chromiumKey(password, iterations) {
   return crypto.pbkdf2Sync(password, 'saltysalt', iterations, 16, 'sha1');
 }
 
-/**
- * Decrypt one `encrypted_value`. Returns null for formats we cannot read (Windows DPAPI/app-bound
- * "v20", wrong key). Chromium DB version >= 24 prefixes the plaintext with SHA-256(host_key).
- */
+/** Decrypts one Chromium cookie value. */
 function chromiumDecrypt(enc, key, hostKey) {
   const buf = Buffer.from(enc);
   const prefix = buf.subarray(0, 3).toString();
@@ -287,13 +253,13 @@ function chromiumDecrypt(enc, key, hostKey) {
   } catch (_) { return null; }
 }
 
-/** Chromium expires_utc (µs since 1601-01-01) -> Unix seconds, -1 for session cookies. */
+/** Converts a Chromium cookie expiry to Unix seconds. */
 function chromiumExpiry(us) {
   const n = Number(us);
   return n > 0 ? n / 1e6 - 11644473600 : -1;
 }
 
-/** Firefox expiry (seconds, or ms in newer builds) -> Unix seconds, -1 for session cookies. */
+/** Converts a Firefox cookie expiry to Unix seconds. */
 function firefoxExpiry(v) {
   const n = Number(v);
   const s = n > 1e11 ? n / 1000 : n;
@@ -303,18 +269,12 @@ function firefoxExpiry(v) {
 const SAMESITE = { 0: 'None', 1: 'Lax', 2: 'Strict' };
 const sameSite = (v) => SAMESITE[v] || 'Lax';
 
-// --- Login window: which browser opens it ---
-
 const CHROME_URL = 'https://www.google.com/chrome/';
 
-/** 'C:\\Users\\u' -> '/mnt/c/Users/u' (WSL view of a Windows path). */
+/** Converts a Windows path to its WSL mount path. */
 const winToWsl = (p) => p.replace(/^([A-Za-z]):\\/, (_, d) => '/mnt/' + d.toLowerCase() + '/').replace(/\\/g, '/');
 
-/**
- * Installed Chrome/Edge/Chromium that can open the login window, best first, one per name. Pure: the
- * caller passes the filesystem (`exists`, `which`, `realpath`) and the environment.
- * `windows` marks a Windows browser driven from WSL; `snap` a Linux snap (its profile must not be hidden).
- */
+/** Lists the installed Chromium-family browsers, best first. */
 function browserCandidates({ platform, wsl, env, home, anyssoHome, exists, which, realpath, winLocalAppData }) {
   const out = [];
   const W = path.win32, X = path.posix;
@@ -355,7 +315,7 @@ function browserCandidates({ platform, wsl, env, home, anyssoHome, exists, which
   return out;
 }
 
-/** How to get a browser for the login window: { cmd (null when unknown), url }. */
+/** Install command or page for a login-window browser. */
 function installHint({ platform, wsl, osRelease }) {
   let cmd = null;
   if (platform === 'win32' || wsl) cmd = 'winget install Google.Chrome';
@@ -369,7 +329,7 @@ function installHint({ platform, wsl, osRelease }) {
   return { cmd, url: CHROME_URL };
 }
 
-/** WSL reaches the host browser's debugging port only with networkingMode=mirrored. */
+/** Whether WSL runs with networkingMode=mirrored. */
 function wslMirrored({ wslinfo, wslconfig }) {
   if (wslinfo && /mirrored/i.test(wslinfo)) return true;
   let section = '';
@@ -383,7 +343,7 @@ function wslMirrored({ wslinfo, wslconfig }) {
   return false;
 }
 
-/** PowerShell -like pattern that finds our window by the --title text (emoji dropped, wildcards escaped). */
+/** Builds the PowerShell pattern that finds the login window by title. */
 function windowTitlePattern(title) {
   const text = String(title).replace(/[\u{10000}-\u{10FFFF}]/gu, '').trim();
   return '*' + text.replace(/[[\]*?`]/g, (c) => '`' + c) + '*';

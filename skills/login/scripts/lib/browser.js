@@ -207,15 +207,7 @@ function waitEnter() {
   });
 }
 
-/**
- * Show the login window and wait until the user is logged into the target: a tab on the target
- * host, off any login screen, for LOGGED_POLLS polls in a row (or ENTER on a TTY). When the window
- * is signed in but rests on another page of the same site, AnySSO opens `afterLogin` (a path or an
- * absolute URL on that site; default: the original URL) at most MAX_REOPENS times. `start` (same
- * rules) is where the window opens instead of the target, for systems entered through a portal.
- * Emits waiting_login and logged_in; throws StageError window_closed_by_user or timeout (and the
- * opening errors of openAppWindow). Resolves { state, hosts, tokens }.
- */
+/** Shows the login window and waits until the user signs in to the target. */
 async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afterLogin, start, title, emit = () => {} }) {
   const { openAppWindow, popupBox } = require('./appwindow');
   const { AnyssoError } = require('./contract');
@@ -231,12 +223,11 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     startUrl = P.resolveAfterLogin(start, url);
     if (!startUrl) { log(`login.start ${start} is not on ${targetSite} — ignored`); startUrl = url; }
   }
-  // The taskbar shows the page title ("Sign in", "Login"...): prefix it with what the window is for.
   const tag = '\u{1F510} ' + (title || `Sign in to ${targetHost}`);
   const hosts = new Set();
   const tokens = [];
   const trail = [];
-  let last = null; // latest snapshot; on failure the caller reads it to hint
+  let last = null;
   let win = null;
   try {
     win = await openAppWindow(startUrl, { box: popupBox(size), title: tag, emit, insecure });
@@ -245,14 +236,14 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     trackHosts(win.ctx, hosts, trail);
     trackTokens(win.ctx, tokens);
     const checks = trackChecks(win.ctx, targetSite);
-    win.ctx.pages().forEach((pg) => P.addTrail(trail, pg.url())); // the --app window already navigated
+    win.ctx.pages().forEach((pg) => P.addTrail(trail, pg.url()));
     win.ctx.pages().forEach(trackStatus);
     win.ctx.on('page', trackStatus);
     emit('waiting_login', true, { url: P.pagePath(win.page.url()) });
     log(`login window open — sign in to ${targetHost}` + (process.stdin.isTTY ? ' (or press ENTER when done)' : ''));
     let enter = false;
     waitEnter().then(() => { enter = true; });
-    const seen = new Map(); // page -> { url, state, count }
+    const seen = new Map();
     let reopened = 0;
     for (const t0 = Date.now(); Date.now() - t0 < timeoutMs;) {
       if (enter) { emit('logged_in', true, { url: last ? P.pagePath(last.url) : null, polls: 0, by: 'enter' }); break; }
@@ -268,7 +259,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
         seen.set(page, { ...s, count });
         if (s.state === 'logged' && count >= LOGGED_POLLS) { ok = true; emit('logged_in', true, { url: P.pagePath(s.url), polls: count }); break; }
         let u = null;
-        try { u = new URL(s.url); } catch (_) { /* about:blank */ }
+        try { u = new URL(s.url); } catch (_) { }
         if (s.state === 'elsewhere' && u && /^https?:$/.test(u.protocol) && P.siteOf(u.hostname) === targetSite &&
             !P.isLoginUrl(s.url) && count >= STUCK_POLLS && reopened < MAX_REOPENS) {
           reopened++;

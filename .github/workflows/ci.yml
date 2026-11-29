@@ -17,8 +17,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # Playwright + Chromium power the headless end-to-end tests. The real login-window test stays
-      # off (ANYSSO_E2E_WINDOW unset): no interactive window in CI. Pure/unit tests run regardless.
       - run: npm install -g playwright@1.61.0
-      - run: npx playwright@1.61.0 install chromium
+      - run: npx playwright@1.61.0 install --only-shell chromium
       - run: npm test

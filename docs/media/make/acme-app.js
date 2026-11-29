@@ -1,6 +1,4 @@
 'use strict';
-// Fictional "Acme" app used only for the demo media: Acme SSO sign-in, Acme CRM dashboard, JSON API.
-// All values are fake.
 const http = require('http');
 
 const SIGNIN = `<!doctype html><title>Acme SSO</title><style>
@@ -34,11 +32,11 @@ function createApp() {
   return http.createServer((req, res) => {
     const logged = /(^|;\s*)acme_sid=/.test(req.headers.cookie || '');
     const url = new URL(req.url, 'http://x');
-    if (url.pathname === '/devlogin') { // test-login route: sets a fake session cookie
+    if (url.pathname === '/devlogin') {
       res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `acme_sid=demo-${url.searchParams.get('user')}-3f9a1c; path=/` });
       return res.end('<p>ok</p>');
     }
-    if (url.pathname === '/signin-done') { // staged sign-in: sets the cookie, lands on the dashboard
+    if (url.pathname === '/signin-done') {
       res.writeHead(302, { location: '/app?saved', 'set-cookie': 'acme_sid=demo-alice-3f9a1c; path=/' });
       return res.end();
     }

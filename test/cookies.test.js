@@ -1,5 +1,4 @@
 'use strict';
-// Builds fake Firefox and Chromium profiles under a temp HOME and reads them back.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -12,7 +11,6 @@ const { DatabaseSync } = require('node:sqlite');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-test-'));
 process.env.HOME = home;
-// os.homedir() reads USERPROFILE on Windows; Firefox profiles live under APPDATA there.
 process.env.USERPROFILE = home;
 process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
 const cookies = require('../skills/login/scripts/lib/cookies');

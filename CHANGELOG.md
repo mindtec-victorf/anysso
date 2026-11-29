@@ -1,19 +1,27 @@
 # Changelog
 
-## 0.2.0
+## 1.0.0
 
-- The login window is an `--app` popup of the installed Chrome or Edge on every OS (it was only on
-  WSL); Playwright's `launchPersistentContext` is gone, with its tabs, address bar and
-  `--no-sandbox` warning. The window comes to the front and, on Windows, is confirmed visible.
-- `--title` stays in the window title after the page navigates.
-- `--events`: one JSON line per step (`run`, `strategy`, `busy`, `browser_found`, `window_open`,
-  `waiting_login`, `logged_in`, `saved`, or the failing stage), also kept in
-  `~/.anysso/runs/<host>_<account>.ndjson`.
-- One login window at a time: a second login waits (`busy`), then retries the saved session. A window
-  left by a login whose process died is closed before a new one opens.
-- **Breaking:** new exit codes `4` no browser (with the install command), `5` the window did not open,
-  `6` the user closed the window, `7` timeout, `8` verify rejected the session, `9` WSL needs
-  `networkingMode=mirrored`. `1` now means only "not logged in with `--no-window`" or an unexpected error.
-- **Breaking:** removed `ANYSSO_CHANNEL`, `ANYSSO_OZONE_PLATFORM` and `ANYSSO_NO_NATIVE`; added
-  `ANYSSO_BROWSER`. Outside WSL the window profile moves to `~/.anysso/profile-<browser>`, so the
-  identity provider asks for one more login. `logout --forget-window` clears every window profile.
+AnySSO signs in once to any web system and hands the session to scripts, tests and agents.
+
+- **Ladder:** cache, saved session, login route, the user's browser session, login window. The first
+  step that proves a signed-in session wins.
+- **HTTP first:** sessions that live in cookies are created and revalidated over HTTP. A headless
+  Chromium starts only when HTTP cannot prove the session, at most once per run, without images,
+  fonts or media.
+- **Proof:** a `loggedIn` or `loggedOut` marker, a `check` endpoint, or the difference from an
+  anonymous visit. Sign-in routes, password fields and 401/403 always mean "not signed in".
+- **Single-page apps:** the session keeps localStorage and sessionStorage, ships an `init.js` that
+  seeds sessionStorage once per tab, and learns an authenticated API call to revalidate over HTTP.
+- **Session files:** `sessions/<host>/<account>/` holds `state.json`, `cookies.json`,
+  `session-storage.json`, `init.js` and `meta.json`, all private to the user.
+- **Users:** `--user <alias>` keeps each test user's session apart; a session is never returned to
+  another user.
+- **Concurrency:** calls for the same session share one sign-in through a per-session lock.
+- **Contract:** `anysso.login/1`, one JSON line on success and on failure, with a closed set of
+  `reason` values and exit codes per stage. `status`, `doctor` and `export` answer in JSON too.
+- **Output:** with `--json` stderr stays empty; `--verbose` adds human progress; `--events` adds one
+  timed JSON line per step.
+- **Config:** `loggedIn`, `loggedOut`, `check`, `ttl` and `probe` join `login`, `users`, `verify`,
+  `afterLogin`, `cookieSites`, `timeout`, `insecure`, `testOnly` and `denylist`.
+- **TLS:** `insecure` applies to the target host only.
