@@ -1,6 +1,6 @@
 {
   "name": "anysso",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Log in to any web system once (SSO or not) and reuse the session from scripts, tests and AI agents.",
   "license": "PolyForm-Shield-1.0.0",
   "bin": {
@@ -16,7 +16,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test \"test/*.test.js\" && node --test perf/budgets.js"
   },
   "peerDependencies": {
     "playwright": ">=1.40"
