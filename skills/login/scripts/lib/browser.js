@@ -3,28 +3,10 @@
  * Browser side: resolve Playwright, probe whether a session is logged in (headless), and run the
  * small login window when no session works.
  */
-const path = require('path');
-const cp = require('child_process');
 const P = require('./pure');
+const { playwright } = require('./runtime');
 const { judge } = require('./verdict');
 
-let pw;
-function playwright() {
-  if (pw) return pw;
-  const cands = ['playwright'];
-  if (process.env.ANYSSO_PLAYWRIGHT_DIR) cands.push(process.env.ANYSSO_PLAYWRIGHT_DIR);
-  try {
-    const o = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
-    const g = (process.platform === 'win32' ? cp.execSync('npm root -g', o) : cp.execFileSync('npm', ['root', '-g'], o)).trim();
-    if (g) cands.push(path.join(g, 'playwright'));
-  } catch (_) { /* no npm on PATH: try the other candidates */ }
-  for (const c of cands) {
-    try { pw = require(c); return pw; } catch (_) { /* next */ }
-  }
-  const e = new Error('Playwright not found. Install it: npm i -g playwright && npx playwright install chromium');
-  e.exitCode = 3;
-  throw e;
-}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -237,4 +219,4 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   }
 }
 
-module.exports = { playwright, probe, verify, loginWindow, keepTitle };
+module.exports = { probe, verify, loginWindow, keepTitle };

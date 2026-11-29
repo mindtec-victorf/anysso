@@ -15,7 +15,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-e2e-'));
 const env = { ...process.env, ANYSSO_HOME: home };
 
 let havePw = true;
-try { require('../skills/login/scripts/lib/browser').playwright(); } catch (_) { havePw = false; }
+try { require('../skills/login/scripts/lib/runtime').playwright(); } catch (_) { havePw = false; }
 
 const LOGIN_PAGE = `<!doctype html><title>Sign in</title><form method="post" action="/login">
 <input name="u"><input type="password" name="p"><button>Sign in</button></form>
@@ -194,7 +194,7 @@ test('a 401 page without a password field is "sign in first", not "no login need
 
 test('keepTitle survives navigation', { skip: !havePw }, async () => {
   const B = require('../skills/login/scripts/lib/browser');
-  const b = await B.playwright().chromium.launch();
+  const b = await require('../skills/login/scripts/lib/runtime').playwright().chromium.launch();
   try {
     const ctx = await b.newContext();
     await ctx.addInitScript(B.keepTitle, 'TAG');
