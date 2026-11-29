@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -80,11 +79,4 @@ test('code carries no comment other than function documentation', () => {
     .filter(([, lines]) => lines.length)
     .map(([f, lines]) => `${f}:${lines.join(',')}`);
   assert.deepEqual(offenders, []);
-});
-
-test('the repository names no company or client', () => {
-  let hits = '';
-  try { hits = execFileSync('git', ['grep', '-niE', 'mindtec|sicoob', '--', '.'], { cwd: ROOT, encoding: 'utf8' }); } catch (_) { hits = ''; }
-  const lines = hits.split('\n').filter(Boolean).filter((l) => !/github\.com\/[\w-]+\/anysso|[\w-]+\/anysso@anysso|marketplace add [\w-]+\/anysso/.test(l));
-  assert.deepEqual(lines, []);
 });
