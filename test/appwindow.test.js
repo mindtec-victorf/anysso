@@ -11,11 +11,12 @@ process.env.ANYSSO_PORT_WAIT_MS = '500';
 process.env.FAKE_BROWSER_MODE = 'noport';
 const A = require('../skills/login/scripts/lib/appwindow');
 const FAKE = path.join(__dirname, 'fixtures', 'fake-browser.js');
+const noScriptExe = { skip: process.platform === 'win32' };
 const box = { width: 520, height: 720, left: null, top: null };
 const fake = (name) => ({ name, exe: FAKE, profile: fs.mkdtempSync(path.join(home, 'p-')), windows: false, snap: false });
 const recorder = () => { const seen = []; return { seen, emit: (stage, ok, data) => { seen.push({ stage, ok, ...data }); } }; };
 
-test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+test.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 test('no browser installed -> needs_browser (exit 4) with the install hint', async () => {
   const r = recorder();
@@ -27,7 +28,7 @@ test('no browser installed -> needs_browser (exit 4) with the install hint', asy
   });
 });
 
-test('every candidate failing -> tries the next, then window_failed (exit 5) listing each reason', async () => {
+test('every candidate failing -> tries the next, then window_failed (exit 5) listing each reason', noScriptExe, async () => {
   const r = recorder();
   await assert.rejects(A.openAppWindow('https://x.test/', { box, title: 't', emit: r.emit, candidates: [fake('edge'), fake('chrome')], wsl: false }), (e) => {
     assert.equal(e.stage, 'window_failed');
@@ -71,7 +72,7 @@ test('a lock left by a dead process is taken over', () => {
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (_) { return false; } };
 const gone = async (pid) => { for (let i = 0; i < 30 && isAlive(pid); i++) await new Promise((r) => setTimeout(r, 100)); return !isAlive(pid); };
 
-test('a browser that never gives a debugging port is killed before the next one opens', async () => {
+test('a browser that never gives a debugging port is killed before the next one opens', noScriptExe, async () => {
   process.env.FAKE_BROWSER_MODE = 'hang';
   const c = fake('edge');
   try {
