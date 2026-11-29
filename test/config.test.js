@@ -158,3 +158,11 @@ test('config add: dry run writes nothing; --yes writes atomically, replaces an i
   assert.equal(run('--site', one, '--file', other, '--yes').status, 0);
   assert.equal(fs.existsSync(other), true);
 });
+
+test('config: loggedIn object, loggedOut, probe, ttl and check are validated', () => {
+  assert.deepEqual(config.validate({ sites: [{ match: 'x', loggedIn: { text: 'Sign out' }, loggedOut: '#login', probe: 'http', ttl: 0, check: '/api/me' }] }).problems, []);
+  assert.equal(config.validate({ sites: [{ match: 'x', probe: 'fast' }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', ttl: -1 }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', loggedIn: { color: 'red' } }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', check: 'https://other.com/me' }] }).problems.length, 1);
+});

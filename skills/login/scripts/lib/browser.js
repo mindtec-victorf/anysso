@@ -6,6 +6,7 @@
 const path = require('path');
 const cp = require('child_process');
 const P = require('./pure');
+const { judge } = require('./verdict');
 
 let pw;
 function playwright() {
@@ -52,7 +53,7 @@ async function snapshot(page, targetHost, selector) {
       .some((e) => e.getClientRects().length > 0));
     if (selector) selectorFound = (await page.$(selector)) !== null;
   } catch (_) { /* page navigating: classify by URL only */ }
-  return { url, state: P.classify({ url, targetHost, hasPassword, selectorFound, httpStatus: docStatus.get(page) || null }) };
+  return { url, state: judge({ url, targetHost, status: docStatus.get(page) || 200, hasPassword, loggedIn: selectorFound, loggedOut: null, anonymous: null }, 'browser').state };
 }
 
 /** Hosts a context's pages navigate through (main frames) — reveals the identity provider. */
