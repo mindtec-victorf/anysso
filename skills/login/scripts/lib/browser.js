@@ -193,23 +193,6 @@ class BrowserSession {
   }
 }
 
-/** Opens the target once in its own headless browser and reports where it lands. */
-async function probe(url, { state, cookies, selector, insecure, visitFirst }) {
-  const s = new BrowserSession({ insecure });
-  try {
-    const r = await s.probe(url, { state, cookies, visitFirst, markers: { ...NO_MARKERS, selector: selector || null } });
-    return { status: r.verdict.state, hosts: r.hosts, tokens: r.tokens, trail: r.trail, landed: r.landed, state: r.state };
-  } finally {
-    await s.close();
-  }
-}
-
-/** Checks that a session opens the URL signed in. */
-async function verify(url, state, { selector, insecure }) {
-  const r = await probe(url, { state, selector, insecure });
-  return { ok: r.status === 'logged', landed: r.landed };
-}
-
 function keepTitle(t) {
   const set = () => { if (!document.title.startsWith(t)) document.title = t + (document.title ? ' \u2014 ' + document.title : ''); };
   set();
@@ -311,4 +294,4 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   }
 }
 
-module.exports = { BrowserSession, probe, verify, loginWindow, keepTitle };
+module.exports = { BrowserSession, loginWindow, keepTitle };
