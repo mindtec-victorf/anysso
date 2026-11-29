@@ -161,7 +161,7 @@ function waitEnter() {
  */
 async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afterLogin, start, title, emit = () => {} }) {
   const { openAppWindow, popupBox } = require('./appwindow');
-  const { StageError } = require('./events');
+  const { AnyssoError } = require('./contract');
   const targetHost = new URL(url).host;
   const targetSite = P.siteOf(new URL(url).hostname);
   let reopenUrl = url;
@@ -199,7 +199,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     for (const t0 = Date.now(); Date.now() - t0 < timeoutMs;) {
       if (enter) { emit('logged_in', true, { url: last ? P.pagePath(last.url) : null, polls: 0, by: 'enter' }); break; }
       const pages = closed ? [] : win.ctx.pages();
-      if (!pages.length) throw new StageError('window_closed_by_user', 'login window closed before login finished');
+      if (!pages.length) throw new AnyssoError('window_closed_by_user', 'window_closed_by_user', 'login window closed before login finished');
       let ok = false;
       for (const page of pages) {
         const s = await snapshot(page, targetHost, selector);
@@ -225,7 +225,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
       }
       await sleep(POLL_MS);
     }
-    if (!enter) throw new StageError('timeout', `login not detected within ${Math.round(timeoutMs / 1000)}s`);
+    if (!enter) throw new AnyssoError('timeout', 'timeout', `login not detected within ${Math.round(timeoutMs / 1000)}s`);
     hosts.add(new URL(url).hostname);
     return { state: await win.ctx.storageState(), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
   } catch (e) {
