@@ -13,7 +13,7 @@ const home = path.join(tmp, '.anysso');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const run = (cmd, args) => new Promise((resolve) => {
-  const p = require('child_process').spawn(cmd, args, { cwd: tmp, env: { ...process.env, ANYSSO_HOME: home, ANYSSO_NO_NATIVE: '1' } });
+  const p = require('child_process').spawn(cmd, args, { cwd: tmp, env: { ...process.env, ANYSSO_HOME: home } });
   let o = '', e = ''; p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; });
   p.on('exit', (code) => resolve({ code, out: o.trim(), err: e.trim() }));
 });
@@ -68,7 +68,7 @@ async function type(e,pre,txt,ms){let s='';for(const ch of txt){s+=ch;e.innerHTM
     fs.writeFileSync(html, page({
       user: 'Take a screenshot of my Acme CRM dashboard.',
       say1: 'Signing in with AnySSO first.',
-      login: esc(`ANYSSO_NO_NATIVE=1 anysso login ${U}/app --config sites.json --user alice --title "Screenshot the Acme CRM dashboard" --verify /app --no-window --json`.replace('ANYSSO_NO_NATIVE=1 ', '')),
+      login: esc(`anysso login ${U}/app --config sites.json --user alice --title "Screenshot the Acme CRM dashboard" --verify /app --no-window --json`),
       json: shown,
       say2: 'Session ready. Taking the screenshot.',
       shot: esc(`playwright screenshot --load-storage=<file from login> --viewport-size=760,440 ${U}/app dashboard.png`),

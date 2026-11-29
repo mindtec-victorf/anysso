@@ -5,7 +5,7 @@
 
 **Your AI agents and tests sign in to any web system as you — without ever seeing your password.**
 
-![An AI agent signs in with AnySSO and takes a screenshot](docs/media/agent.gif)
+![An AI agent asks for a sign-in, the user signs in once in a small window, and the agent takes the screenshot](docs/media/login-window.gif)
 
 You sign in once, in a real login window, with your SSO and MFA. AnySSO keeps the session and hands
 it to whatever needs it: an AI agent, a Playwright test, a script, `curl`. Next time it is ready in
