@@ -12,7 +12,7 @@ const cp = require('child_process');
 const P = require('./pure');
 const store = require('./store');
 const { isWsl } = require('./cookies');
-const { StageError } = require('./events');
+const { AnyssoError } = require('./contract');
 
 const CDP_POLL_MS = 300; // DevToolsActivePort polling interval
 const POWERSHELL_TIMEOUT_MS = 5000; // window queries are optional; give up quickly
@@ -248,7 +248,7 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored,
   if (isW && list.some((c) => c.windows) && !(mirrored === undefined ? wslMirroredNow() : mirrored)) {
     list = list.filter((c) => !c.windows);
     if (!list.length) {
-      throw new StageError('needs_wsl_mirrored', 'WSL cannot reach the Windows browser: networkingMode is not mirrored', {
+      throw new AnyssoError('needs_wsl_mirrored', 'needs_wsl_mirrored', 'WSL cannot reach the Windows browser: networkingMode is not mirrored', {
         fix: { file: '%USERPROFILE%\\.wslconfig', set: '[wsl2] networkingMode=mirrored', then: 'wsl --shutdown' },
       });
     }
@@ -256,7 +256,7 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored,
   if (!list.length) {
     let osRelease = null;
     try { osRelease = fs.readFileSync('/etc/os-release', 'utf8'); } catch (_) { /* not Linux */ }
-    throw new StageError('needs_browser', 'no Chrome or Edge installed for the login window', {
+    throw new AnyssoError('needs_browser', 'needs_browser', 'no Chrome or Edge installed for the login window', {
       install: P.installHint({ platform: process.platform, wsl: isW, osRelease }),
     });
   }
@@ -290,7 +290,7 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored,
       emit('browser_tried', false, { name: c.name, exe: c.exe, reason });
     }
   }
-  throw new StageError('window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
+  throw new AnyssoError('window_failed', 'window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
 }
 
 module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, ignoreCertErrors, killAll };

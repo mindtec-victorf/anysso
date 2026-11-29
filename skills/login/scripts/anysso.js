@@ -17,7 +17,8 @@ const P = require('./lib/pure');
 const store = require('./lib/store');
 const cookies = require('./lib/cookies');
 const config = require('./lib/config');
-const { EXIT, StageError, createEvents, runFile } = require('./lib/events');
+const { createEvents, runFile } = require('./lib/events');
+const { EXIT, AnyssoError } = require('./lib/contract');
 
 const VERSION = require('../../../package.json').version;
 const MIN_NODE = [22, 13]; // node:sqlite (browser cookie import) needs this release
@@ -100,7 +101,7 @@ function timeoutOf(raw, site) {
 
 // --- login ---
 async function login(u, o) {
-  const ev = createEvents({ file: runFile(store.HOME(), u.host, o.account), stdout: !!o.events });
+  const ev = createEvents({ file: runFile(store.HOME(), u.host, o.account), stdout: !!o.events, version: VERSION });
   ev.emit('run', true, { host: u.host, account: o.account, events: ev.file });
   try {
     return await loginSteps(u, o, ev);
@@ -241,7 +242,7 @@ async function loginSteps(u, o, ev) {
       emit('busy', false, lock.busy);
       log(`another login window is open (${lock.busy.host}, pid ${lock.busy.pid}) — waiting for it`);
       while ((lock = acquireLock(host)).busy) {
-        if (Date.now() - t0 > timeoutMs) throw new StageError('timeout', `another login window stayed open for ${Math.round(timeoutMs / 1000)}s`, { busy: lock.busy });
+        if (Date.now() - t0 > timeoutMs) throw new AnyssoError('timeout', 'timeout', `another login window stayed open for ${Math.round(timeoutMs / 1000)}s`, { busy: lock.busy });
         await new Promise((r) => setTimeout(r, BUSY_POLL_MS));
       }
       const again = store.loadSession(host, o.account);
