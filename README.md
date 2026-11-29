@@ -2,6 +2,16 @@
 
 [![CI](https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml/badge.svg)](https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Windows](https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white)
+![WSL](https://img.shields.io/badge/WSL-supported-4E9A06?logo=linux&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)
+<br>
+![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=anthropic&logoColor=white)
+![Codex](https://img.shields.io/badge/Codex-CLI-412991?logo=openai&logoColor=white)
+![Cursor](https://img.shields.io/badge/Cursor-CLI-000000?logo=cursor&logoColor=white)
+![Gemini CLI](https://img.shields.io/badge/Gemini_CLI-CLI-8E75B2?logo=googlegemini&logoColor=white)
+![Any agent](https://img.shields.io/badge/any_agent-JSON_CLI-555555)
 
 **Your AI agents and tests sign in to any web system as you — without ever seeing your password.**
 
