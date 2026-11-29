@@ -6,7 +6,7 @@ const USERS = { 1001: { name: 'alice', role: 'admin' }, 1002: { name: 'bob', rol
 const SIGNIN = '<!doctype html><title>Sign in</title><form><input name="u"><input type="password" name="p"><button>Sign in</button></form>';
 const ERROR = '<!doctype html><title>Acme</title><h1>Something went wrong</h1><p>Please try again later.</p>';
 
-/** Shared state of both demo apps: live sessions, request counters, latency and expiry behaviour. */
+/** Shared state of both demo apps. */
 function createState({ latencyMs = 0 } = {}) {
   return { latencyMs, sessions: new Map(), tokens: new Map(), hits: {}, expiredMode: 'redirect' };
 }

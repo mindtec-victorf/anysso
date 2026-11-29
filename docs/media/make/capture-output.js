@@ -1,6 +1,4 @@
 'use strict';
-// Runs the real CLI against the fake Acme app and writes the transcript to stdout as JSON:
-// [{cmd, out}]. The terminal GIF renders exactly this text.
 const fs = require('fs'), os = require('os'), path = require('path');
 const { spawnSync } = require('child_process');
 const { createApp } = require('./acme-app');
@@ -22,7 +20,6 @@ const cmds = [
   `anysso status`,
 ];
 const server = createApp().listen(PORT, '127.0.0.1', () => {
-  // Async spawn: the fake app lives in this process and must keep serving while the CLI runs.
   const { spawn } = require('child_process');
   const out = [];
   const next = (i) => {

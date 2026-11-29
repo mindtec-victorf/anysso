@@ -1,25 +1,4 @@
 'use strict';
-/**
- * The AnySSO site-config file: parameterizable hosts and login routes for local / private test
- * networks. AnySSO itself knows no specific system — a consumer (or the user) supplies this file.
- *
- * Precedence (first that exists wins, no merge):
- *   --config <file> > ./.anysso.json > $ANYSSO_HOME/sites.json  (default ~/.anysso/sites.json)
- *
- * Shape:
- *   {
- *     "denylist": ["*.prod.example.com"],
- *     "sites": [
- *       { "match": "localhost:8080" | ["*.test.example.com", ...],
- *         "login": { "route": "/auth/dev-login?user={user}", "mode": "route" | "window" },
- *         "users": { "alice": "1001", "bob": "1002" },
- *         "loggedIn": "#user-menu", "cookieSites": ["example.com"],
- *         "afterLogin": "/dashboard", "verify": "/account", "timeout": 300, "insecure": false, "testOnly": false }
- *     ]
- *   }
- *
- * A config file holds TEST USER IDS, never passwords or tokens — secret-bearing keys are rejected.
- */
 const fs = require('fs');
 const path = require('path');
 const P = require('./pure');
@@ -29,9 +8,8 @@ function homeFile() {
   return path.join(home, 'sites.json');
 }
 
-/** The config file to use (by precedence) and where it came from, or null when there is none. */
+/** Finds the config file to use and where it came from. */
 function resolvePath(configFlag, cwd = process.cwd()) {
-  // An explicit --config must exist — never silently fall back to another file.
   if (configFlag) {
     if (fs.existsSync(configFlag)) return { file: configFlag, origin: 'flag' };
     const e = new Error('config file not found: ' + configFlag); e.exitCode = 2; throw e;
@@ -42,7 +20,7 @@ function resolvePath(configFlag, cwd = process.cwd()) {
   return null;
 }
 
-/** Parse and validate a config file. Returns { config, problems }: problems is [] when valid. */
+/** Parses and validates a config file. */
 function load(file) {
   let config;
   try { config = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -50,7 +28,7 @@ function load(file) {
   return validate(config);
 }
 
-/** Validate an already-parsed config object. Returns { config, problems }. */
+/** Validates a parsed config object. */
 function validate(config) {
   const problems = [];
   if (!config || typeof config !== 'object') return { config: null, problems: ['top level must be a JSON object'] };
@@ -101,10 +79,7 @@ function validate(config) {
   return { config: problems.length ? null : config, problems };
 }
 
-/**
- * Merge a site entry into a config object: an entry with an identical `match` is replaced, otherwise
- * the entry is appended. Returns a new object; other entries and keys are kept.
- */
+/** Adds or replaces a site entry in a config object. */
 function mergeSite(existing, site) {
   const key = JSON.stringify(site.match);
   const sites = [...((existing && existing.sites) || [])];
@@ -113,7 +88,7 @@ function mergeSite(existing, site) {
   return { ...(existing || {}), sites };
 }
 
-/** Atomic write: temp file (mode 0600) then rename, directory created with mode 0700. */
+/** Writes a JSON config file atomically. */
 function writeFile(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = file + '.tmp';
@@ -121,28 +96,18 @@ function writeFile(file, obj) {
   fs.renameSync(tmp, file);
 }
 
-/**
- * Resolve the login route for a matched site: returns { url, mode, blocked }.
- * A parameterized/dev route is powerful (auto-login as a test user), so by default it is allowed
- * only against a local/private host OR an entry explicitly marked `testOnly: true`, and NEVER
- * against a denylisted host. When blocked, the caller falls back to the login window.
- */
+/** Resolves the login route of a matched site. */
 function resolveLogin(config, site, user, targetUrl, host, hostname) {
   if (!site || !site.login || !site.login.route || site.login.mode === 'window') return { mode: 'window' };
   if (P.isDenylisted(config, host, hostname)) return { mode: 'window', blocked: 'host is on the config denylist' };
   if (!P.isPrivateHost(hostname) && !site.testOnly) return { mode: 'window', blocked: 'route login is limited to local/private hosts (mark the site "testOnly": true to allow it elsewhere)' };
   const route = P.userRoute(site.login.route, site.users, user);
   const u = new URL(route, targetUrl);
-  // The route runs with the session being built: it may only point at the target's own origin.
   if (u.origin !== new URL(targetUrl).origin) return { mode: 'window', blocked: 'login route must stay on the target origin (' + new URL(targetUrl).origin + ')' };
   return { url: u.href, mode: 'route' };
 }
 
-/**
- * A project file (./.anysso.json) may come with a cloned repository, so it cannot weaken security:
- * `insecure` and `testOnly` from it are ignored unless the user passed it with --config or set
- * ANYSSO_TRUST_PROJECT_CONFIG=1. Returns the site to use and the keys that were dropped.
- */
+/** Returns the site entry with the keys its config origin is allowed to set. */
 function trustedSite(site, origin, env = process.env) {
   if (origin !== 'project' || env.ANYSSO_TRUST_PROJECT_CONFIG === '1') return { site, dropped: [] };
   const dropped = ['insecure', 'testOnly'].filter((k) => site[k]);

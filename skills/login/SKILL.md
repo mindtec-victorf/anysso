@@ -1,119 +1,146 @@
 ---
 name: login
 description: >
-  Use when a task needs to act as a logged-in user on a web system — any site, any environment
-  (localhost, staging, behind a VPN, production), with SSO (SAML, OIDC, Azure AD/Entra,
-  Okta, Keycloak, Google, CAS, ADFS) or a plain login form. Gives you a reusable session: first the
-  one saved before, then a test-login route from the config (when set), then the session already in
-  the user's own browser, and only then a small login window the user signs in to once. Outputs a Playwright storageState, a Cookie header, a Netscape
-  cookie jar for curl, or a bearer token. Triggers: "log in to", "use my session", "I'm already
-  logged in", "screenshot the logged page", "call this API as me", "authenticated request", "SSO".
+  Use when a task needs to act as a signed-in user on a web system — any site, any stack, any
+  environment (localhost, staging, behind a VPN, production), with SSO (SAML, OIDC, Entra ID, Okta,
+  Keycloak, Google, CAS, ADFS), a plain login form or a test-login route. Returns a ready session in
+  one JSON line: Playwright storageState, cookies, sessionStorage with an init script, a Cookie header,
+  a Netscape jar or a bearer token. Triggers: "log in to", "use my session", "I'm already logged in",
+  "screenshot the logged page", "call this API as me", "authenticated request", "E2E as user X", "SSO".
 ---
 
-# AnySSO — log in once, reuse the session
+# AnySSO — sign in once, reuse the session
 
-`scripts/anysso.js` (relative to this skill's directory) ensures a logged-in session for a URL and
-hands it to whatever needs it. stdout holds only the machine-readable result; progress goes to
-stderr.
+`scripts/anysso.js` (relative to this skill's directory) ensures a signed-in session for a URL and
+hands it to whatever needs it.
 
 ## Ensure a session
 
 ```bash
-node scripts/anysso.js login https://app.example.com/dashboard --json
-# {"file": ".../sessions/app.example.com/default.json", "source": "Firefox session", "strategy": "Firefox session",
-#  "trail": ["app.example.com/dashboard", ...], "landed": "app.example.com/dashboard", "hints": []}
+node scripts/anysso.js login https://app.acme.com/dashboard --json
 ```
 
-`trail` lists the pages visited (`host + pathname`, max 30, consecutive duplicates collapsed; never a
-query string or fragment, which can carry tokens), `landed` is where login was declared, `hints`
-are suggestions for adapting (see "Adapting to a new system"). The human log ends with `trail: a → b → c`.
+AnySSO walks this ladder and stops at the first step that proves a signed-in session:
 
-It tries these in order and stops at the first that lands logged in:
+1. **Cache.** A session validated less than `ttl` seconds ago (default 300) is returned at once,
+   with no network.
+2. **Saved session.** Revalidated over HTTP when HTTP can prove it; otherwise in a headless browser.
+3. **Login route** from the site config (`login.route`), for test users. Over HTTP when the route's
+   response sets the session cookie; in the browser when the route runs in JavaScript.
+4. **Your browser's session.** Cookies of the site (and its identity provider) from the user's
+   Firefox, Chrome or Brave, after consent.
+5. **Login window.** A small `--app` popup of the installed Chrome or Edge where the user signs in,
+   SSO and MFA included. On WSL it is the Windows host's browser (needs `networkingMode=mirrored`).
 
-1. **Saved session**, validated headless (sessions expire; the file is never trusted blindly).
-2. **Config login route**, when the site config defines one for the host (see "Site config").
-3. **Your browser's session**: cookies of that site (and its identity provider) from the user's
-   browsers. Needs consent (see "Rules"). Which browsers are readable on which OS: see the README.
-4. **Login window**: a small `--app` popup (no tabs, no address bar) of the Chrome or Edge installed on
-   the machine (`--window-size WxH`, default 520x720), brought to the front. The user signs in; AnySSO
-   detects it and closes the window. Its profile remembers the identity provider, so the next login is
-   usually one click. On WSL it is the Windows host's Edge or Chrome (needs `networkingMode=mirrored`).
+Pass the URL of a page that **requires** sign-in (a dashboard), not a public home. In CI and unattended
+runs pass `--no-window`. Always pass `--title` with what the window is for, in the user's language.
 
-Pass the URL of a page that **requires** login (a dashboard, a settings page), not a public home. If
-the logged-in check misfires on a site, pass `--logged-in '<css of an element only shown when logged
-in>'`.
+### How AnySSO proves a session
 
-The window step waits for a human (default 300 s, `--timeout`). In CI or unattended runs use
-`--no-window` (exit 1 when there is no session).
+A page counts as signed in when it stays on the target host, off any sign-in route, without a
+password field, without a `loggedOut` marker, and with at least one proof:
 
-## Run it and report only what the events prove
+- the `loggedIn` marker is present;
+- the `check` endpoint answers 2xx with the session and 401, 403 or a redirect without it;
+- the page differs from what an anonymous visitor gets (the anonymous visit ends on a sign-in page,
+  401, 403 or another host).
 
-Run `login` with `--events --json`, in the background, with a wait longer than `--timeout`. Each step
-prints one JSON line (also kept in the `events` file the first line names):
+When HTTP cannot prove it (a single-page app serves the same shell to everyone), AnySSO proves it in
+the browser and remembers that for the host. During a browser sign-in it also learns one
+authenticated API call the application makes and later revalidates the session by repeating that
+call over HTTP. A login proven only by the anonymous difference comes back with a hint to declare a
+`loggedIn` marker; declare one for sites that show an error page, instead of a redirect, when the
+session ends.
 
-| Stage | Proof it carries |
-|-------|------------------|
-| `run` | host, account, events file |
-| `strategy` | which way was tried (`saved`, `route`, `browser_cookies`, `window`), `ok`, and why it failed |
-| `busy` | another login window is open (its `host`, `pid`); this one waits for it |
-| `browser_found` / `browser_tried` | the browser that opened / one that failed and why |
-| `window_open` | window id, bounds, title, `visible` (`true` = Windows shows it; `unconfirmed`; `cdp` off Windows) |
-| `waiting_login` | the page the window is on |
-| `logged_in` | the page that counted as signed in |
-| `saved` | the session file and whether `verify` ran |
+## The result: `anysso.login/1`
 
-- Before running, tell the user a window is about to open and what for (and pass `--title`).
-- Say the window **opened** only after `window_open`; say the user is **logged in** only after
-  `logged_in` and `saved`. Never summarize a non-zero exit as a login.
-- Act on the exit code:
+With `--json`, stdout carries exactly one line, success or failure, and stderr stays empty:
 
-| Code | Stage | What to do |
+```json
+{
+  "schema": "anysso.login/1", "ok": true, "stage": "ready",
+  "method": "route", "kind": "cookie", "probe": "http",
+  "host": "app.acme.com", "origin": "https://app.acme.com", "account": "alice", "user": "alice",
+  "validatedAt": "2026-11-29T19:18:30.321Z", "expiresAt": null,
+  "files": { "state": ".../state.json", "cookies": ".../cookies.json",
+             "sessionStorage": ".../session-storage.json", "initScript": ".../init.js" },
+  "landed": "app.acme.com/dashboard", "trail": ["app.acme.com/dashboard"], "hints": [],
+  "events": ".../runs/app.acme.com_alice.ndjson"
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `method` | where the session came from: `cached`, `saved`, `route`, `browser`, `window` |
+| `kind` | `cookie` (the session lives in cookies) or `storage` (it also needs localStorage or sessionStorage) |
+| `probe` | how it was proven: `http` or `browser` |
+| `files` | `state` (Playwright storageState), `cookies`, `sessionStorage`, `initScript` |
+| `trail`, `landed` | pages visited as `host + path`, never a query string or fragment |
+| `hints` | what to change in the config when a system needs adapting |
+
+A failure has `ok: false`, `stage`, `reason`, `message`, `landed`, `trail` and `hints`. `reason` is one of:
+`no_session`, `expired`, `route_landed_on_login`, `route_not_authenticated`, `route_refused_public_host`,
+`route_refused_denylist`, `route_off_origin`, `unknown_user`, `config_not_found`, `config_invalid`,
+`invalid_argument`, `no_consent`, `no_browser_session`, `browser_session_rejected`, `verify_failed`,
+`window_closed_by_user`, `timeout`, `window_failed`, `needs_browser`, `needs_wsl_mirrored`,
+`missing_dependency`, `unexpected`.
+
+| Exit | Stage | What to do |
 |------|-------|------------|
-| 0 | `saved` | use the session |
-| 1 | `not_logged_in` / `error` | no session and `--no-window`, or an unexpected error: show the message |
-| 4 | `needs_browser` | no Chrome/Edge: offer the user `install.cmd` (or `install.url`); run it only after they agree, then retry |
-| 5 | `window_failed` | no browser opened a window: show `tried` (each browser and why) |
+| 0 | `ready` | use the session |
+| 1 | `not_logged_in` / `error` | read `reason` and `hints`; with `route_landed_on_login`, check that the test user exists |
+| 2 | `usage` | fix the command or the config |
+| 3 | `missing_dependency` | `npm i -g playwright && npx playwright install --only-shell chromium` |
+| 4 | `needs_browser` | no Chrome or Edge: offer the install command; run it only after the user agrees |
+| 5 | `window_failed` | no browser opened a window: show `tried` |
 | 6 | `window_closed_by_user` | ask whether to try again |
-| 7 | `timeout` | the user did not finish in time: ask whether to try again (a larger `--timeout`?) |
+| 7 | `timeout` | ask whether to try again with a larger `--timeout` |
 | 8 | `verify_failed` | signed in, but `verify` rejected the session: read the hints |
-| 9 | `needs_wsl_mirrored` | offer to apply `fix` (`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown`) |
+| 9 | `needs_wsl_mirrored` | offer `networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown` |
+
+`--events` adds one JSON line per step before the result (`run`, `strategy`, `busy`, `browser_found`,
+`window_open`, `waiting_login`, `logged_in`, `saved`), each with `durationMs`. Say the window opened
+only after `window_open` and the user signed in only after `saved`. `--verbose` prints human progress
+on stderr.
 
 ## Use the session
 
-| Consumer | Command |
-|----------|---------|
-| Playwright | `browser.newContext({ storageState: '<file from login>' })` |
-| curl header | `curl -H "Cookie: $(node scripts/anysso.js export <url>)" <url>` |
-| curl jar | `node scripts/anysso.js export <url> --format netscape > jar.txt && curl -b jar.txt <url>` |
+| Consumer | How |
+|----------|-----|
+| Playwright Test | `use: { storageState: files.state }`; when `kind` is `storage`, also `context.addInitScript({ path: files.initScript })` |
+| Playwright | `browser.newContext({ storageState: files.state })`, plus the init script as above |
+| Browser CLIs | `--state <files.state>` and `--init-script <files.initScript>`; engines without storageState take `files.cookies` |
+| curl | `curl -H "Cookie: $(node scripts/anysso.js export <url>)" <url>` |
 | API bearer | `curl -H "Authorization: Bearer $(node scripts/anysso.js export <url> --format token)" <api>` |
 
-`export --format` accepts:
+`export --format`: `header` (default), `netscape`, `cookies`, `state`, `token`, `session-storage`,
+`init-script`. With `--json` it prints `{ "schema": "anysso.export/1", "ok", "format", "value" }`.
 
-| Format | Output |
-|--------|--------|
-| `header` (default) | `Cookie:` header value |
-| `netscape` | Netscape cookie jar |
-| `json` | the cookies that apply to the URL, as JSON |
-| `state` | path of the saved Playwright `storageState` file |
-| `token` | bearer token; exits 1 when none was captured |
+### sessionStorage seeding
 
-`--format token` returns the bearer the app actually uses: AnySSO watches the `Authorization` headers
-across the SSO redirect chain during login and keeps the freshest, falling back to a JWT stored in
-`localStorage` or cookies. A cookie-only site has no bearer; use `--format header` there.
+`init.js` writes the saved sessionStorage into a page before the application runs:
 
-Several identities on one host: `--account alice`, `--account bob` (on both `login` and `export`).
+- It writes once per tab and origin, and only on the origins the session holds. After that the
+  application owns the state: a profile switch or a sign-out through `removeItem` stays.
+- A tab opened by the application (`window.open`, or `target=_blank` without `noopener`) inherits the
+  opener's sessionStorage and is not seeded again.
+- A new tab without an opener is seeded, even after a sign-out in another tab.
+- `sessionStorage.clear()` also clears the seeding mark, so the next navigation of that tab seeds again.
 
-**Always name the login window.** Pass `--title` with what you are about to do, in the user's language
-(e.g. `--title "Open the CRM on staging"`): the window and its taskbar entry show it, so the user knows
-which window to sign in to and why.
+## Users and accounts
+
+`--user <alias>` picks a test user from the config's `users`, and the session is kept under that alias.
+`--account <name>` keeps several identities per host without a config. A saved session is returned only
+to the user it belongs to.
+
+Concurrent calls for the same session share one sign-in: the first process signs in, the others wait
+and receive its result. A globalSetup may start every profile in parallel.
 
 ## Site config
 
-AnySSO has no built-in knowledge of any system. A JSON config holds hosts, login routes and
-per-site options; a consumer (another plugin, or the user) supplies it.
-
-Precedence (first that exists wins, no merge): `--config <file>` > `./.anysso.json` >
-`$ANYSSO_HOME/sites.json` (default `~/.anysso/sites.json`).
+AnySSO has no built-in knowledge of any system. A JSON config holds hosts, login routes and per-site
+options. Precedence (first that exists wins): `--config <file>` > `./.anysso.json` >
+`$ANYSSO_HOME/sites.json`.
 
 ```json
 {
@@ -121,10 +148,14 @@ Precedence (first that exists wins, no merge): `--config <file>` > `./.anysso.js
   "sites": [
     {
       "match": ["localhost:8080", "*.test.acme.com"],
-      "login": { "route": "/auth/dev-login?user={user}", "mode": "route" },
+      "login": { "route": "/auth/test-login?user={user}" },
       "users": { "alice": "1001", "bob": "1002" },
       "loggedIn": "#user-menu",
-      "cookieSites": ["acme.com", "okta.com"],
+      "loggedOut": { "text": "Session expired" },
+      "check": "/api/me",
+      "ttl": 300,
+      "probe": "auto",
+      "cookieSites": ["acme.com", "idp.acme.com"],
       "afterLogin": "/dashboard",
       "verify": "/account",
       "timeout": 300,
@@ -137,101 +168,88 @@ Precedence (first that exists wins, no merge): `--config <file>` > `./.anysso.js
 
 | Key | Effect |
 |-----|--------|
-| `match` | host (with port), hostname, or glob (`*`); string or array. Matched against both host and hostname |
-| `login.route` | route that authenticates on visit; `{user}` is replaced by the chosen id. Relative to the target URL |
+| `match` | host (with port), hostname or glob; string or array |
+| `login.route` | route that signs in on visit; `{user}` becomes the chosen user's id; relative to the target |
 | `login.mode` | `route` (default) or `window` (always use the login window) |
-| `login.start` | where the login window opens instead of the target (e.g. an SSO portal that hands the system its token); same registrable site as the target; `{origin}` allowed |
-| `users` | alias to **test-user id** map; pick with `--user <alias>` |
-| `loggedIn` | CSS selector that exists only when logged in |
+| `login.start` | where the login window opens instead of the target, e.g. an SSO portal; same site; `{origin}` allowed |
+| `users` | alias to **test-user id**; pick with `--user <alias>` |
+| `loggedIn` | CSS selector, or `{ "selector", "text" }`, present only when signed in; `text` works over HTTP too |
+| `loggedOut` | same format: a marker that proves the session ended |
+| `check` | path on the target's origin whose 2xx proves the session (an API like `/api/me`) |
+| `ttl` | seconds a validation is reused without network; `0` always revalidates |
+| `probe` | `auto` (default), `http` or `browser`: how the session is proven |
 | `cookieSites` | extra sites to import cookies from, e.g. the identity provider |
-| `afterLogin` | path or absolute URL on the same registrable site as the target. When the login window is signed in but rests on another host of that site, AnySSO opens it (default: the original URL), at most 2 times. `{origin}` stands for the target's origin, for portals that open a system from a URL parameter |
-| `verify` | path or URL on the target's own origin, opened headless with the new session after any strategy declares success; accepted only if it stays on the target, off a login route, without a password field (and matches `loggedIn`). Otherwise nothing is saved and the next strategy runs. `--verify` overrides it |
-| `timeout` | login-window timeout, a positive number of seconds |
-| `insecure` | `true` or `false`: accept invalid TLS certificates |
-| `testOnly` | allow the route login against a non-private host |
+| `afterLogin` | where the login window goes when it rests on another host of the same site; `{origin}` allowed |
+| `verify` | page on the target's origin that must open signed in before a session is accepted |
+| `timeout` | login-window timeout in seconds |
+| `insecure` | accept invalid TLS certificates of the target host (loopback always does) |
+| `testOnly` | allow the login route on a non-private host |
 
-**Flags and config.** `--verify` overrides `verify`. `--site` adds to `cookieSites`. `--insecure` and `"insecure": true` combine with
-OR (loopback hosts always accept invalid certificates). `--logged-in`, `--timeout` and `--user`
-override or select the matching config value. `--account` and `--window-size` are flags only.
-Validate a file with `anysso config check`.
+`--logged-in`, `--verify`, `--timeout` and `--insecure` override the matching key; `--site` adds to
+`cookieSites`. Validate a file with `anysso config check`.
 
-**Security of the route login (enforced in code):**
+**Security of the login route:**
 
-- A parameterized route can authenticate as a test user, so it runs only against a **private host**:
-  `localhost`, `*.localhost`, `*.local`, `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`,
-  `192.168.0.0/16`, `*.test` and single-label names (such as `intranet`). For any other host the route
-  is refused and AnySSO moves on, unless that site sets `"testOnly": true`.
-- A host matching `denylist` is **always** refused for the route, even with `testOnly`.
-- The route must resolve to the target's own origin; a route pointing anywhere else is refused.
-- `./.anysso.json` can arrive with a cloned repository, so its `insecure` and `testOnly` are ignored
-  (with a notice) unless the file is passed with `--config` or `ANYSSO_TRUST_PROJECT_CONFIG=1` is set.
+- It runs only on a **private host** (`localhost`, `*.localhost`, `*.local`, `*.test`, `127.0.0.0/8`,
+  `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, single-label names) unless the site sets
+  `"testOnly": true`.
+- A host on the `denylist` is always refused.
+- The route must stay on the target's origin.
+- `./.anysso.json` may come with a cloned repository, so its `insecure` and `testOnly` apply only when
+  the file is passed with `--config` or `ANYSSO_TRUST_PROJECT_CONFIG=1` is set.
 - The config holds test-user **ids, never passwords or tokens**; a secret-bearing key is rejected.
 
 ## Adapting to a new system
 
-Some systems are opened from a portal: the portal signs the user in at an identity provider, then
-opens the system with a one-time token on a route like `{origin}/auth`. Read `trail`, `landed` and
-`hints` from `login --json` (or the stderr log) and follow the table:
+Read `trail`, `landed` and `hints` and follow the table:
 
 | Observation | Do |
 |-------------|----|
-| Landed on the target's own login form (hint: "shows its own login form") | The system is opened from a portal. Ask the user which portal they use (or read it from the trail) and set `login.start` to its sign-in page |
-| Signed in but stuck on the portal or identity provider | Set `afterLogin`, often the portal URL the user clicks to open the system, with `{origin}` where it names the system |
-| Many systems behind one portal | One entry with a glob `match` (`*.acme.com`). After the first login the window profile keeps the portal session, so the next systems open without typing |
-| Declared logged in, but the next run says the session expired (or a handshake page was accepted) | Add `verify` with a page only a logged user can see. If verify fails after a handshake page, the portal did not authorize this account for the system |
+| The login window ended on the target's own sign-in form | The system opens from a portal: set `login.start` to the portal's sign-in page |
+| Signed in but resting on the portal or identity provider | Set `afterLogin`, often the portal link that opens the system, with `{origin}` |
+| Many systems behind one portal | One entry with a glob `match` |
+| A hint suggests `loggedIn` | Add a selector only signed-in users see |
+| An expired session shows an error page on the same URL | Add `loggedIn` or `loggedOut` |
+| A session is accepted on a hand-off page | Add `verify` with a page only signed-in users see |
 
-Always: show the proposed entry to the user and write it only after they agree, then rerun `login`:
+Show the proposed entry to the user, write it only after they agree, then rerun `login`:
 
 ```bash
-node scripts/anysso.js config add --site '{"match":"*.acme.com","login":{"start":"https://portal.acme.com/"},"verify":"/account"}'          # dry run: prints the entry
-node scripts/anysso.js config add --site '{...same...}' --yes    # writes $ANYSSO_HOME/sites.json (or --file <path>)
+node scripts/anysso.js config add --site '{"match":"*.acme.com","loggedIn":"#user-menu"}'        # dry run
+node scripts/anysso.js config add --site '{"match":"*.acme.com","loggedIn":"#user-menu"}' --yes  # writes $ANYSSO_HOME/sites.json
 ```
-
-`config add` validates with the same rules as `config check` (secret-bearing keys rejected), keeps the
-other entries, and replaces an entry whose `match` is identical. Also always pass `--title`; never
-print token values; the trail never contains query strings.
 
 ## Environment variables
 
 | Variable | Effect |
 |----------|--------|
-| `ANYSSO_HOME` | state directory (default `~/.anysso`): sessions, consent, login-window profiles, events, `sites.json` |
-| `ANYSSO_BROWSER` | path of a Chrome/Edge/Chromium to use for the login window first (on WSL, a `/mnt/...` path is a Windows browser) |
-| `ANYSSO_PORT_WAIT_MS` | how long to wait for the browser's debugging port (default 15000) |
+| `ANYSSO_HOME` | state directory (default `~/.anysso`) |
+| `ANYSSO_BROWSER` | Chrome, Edge or Chromium to use first for the login window |
+| `ANYSSO_PORT_WAIT_MS` | how long to wait for the login browser's debugging port (default 15000) |
 | `ANYSSO_PLAYWRIGHT_DIR` | extra directory to load Playwright from |
 | `ANYSSO_TRUST_PROJECT_CONFIG` | `1` honors `insecure` and `testOnly` from `./.anysso.json` |
-| `ANYSSO_DEBUG` | set to any value to print the full stack of unexpected errors |
-| `ANYSSO_E2E_WINDOW` | tests only: `1` also runs the real login-window test |
-| `ANYSSO_TEST_NOT_WSL` | tests only: treat a WSL machine as plain Linux |
+| `ANYSSO_DEBUG` | print the stack of unexpected errors |
 
-## Rules (non-negotiable)
+## Rules
 
-- **Consent is the user's decision.** Reading browser cookies needs `anysso consent`, once. Never run
-  it on your own: ask the user, explain that only cookies of the target site and its identity provider
-  are read, then run it if they agree. Without consent, AnySSO skips to the login window.
-- **A session is the user's real identity.** On production, only read (navigate, screenshot, GET);
-  write only when the user explicitly asks for that change.
-- **Never show secrets.** Do not print cookie values, headers or tokens in the chat or in files that
-  get committed. Pipe `export` output straight into the command that uses it.
-- **Sign out** when the user asks or the task is over on a shared machine: `anysso logout <url>`
-  (`--all` for every host, `--forget-window` to also clear the login window's profile).
+- **Consent is the user's decision.** Reading browser cookies needs `anysso consent`, once. Ask the user
+  first and explain that only the target site's cookies (and its identity provider's) are read.
+- **A session is the user's real identity.** On production, only read unless the user asks for a change.
+- **Never show secrets.** Do not print cookie values, headers or tokens. Pipe `export` into the command
+  that uses it.
+- **Sign out** when the task is over on a shared machine: `anysso logout <url>` (`--all`, `--forget-window`).
 
 ## Other commands
 
 ```bash
-node scripts/anysso.js status            # saved sessions: host, account, cookie count, expiry (no values)
-node scripts/anysso.js config check      # validate the resolved config; `config add` writes one entry (dry run without --yes)
-node scripts/anysso.js doctor            # Node (>= 22.13), Playwright, the login window's browser, WSL mirrored, consent
+node scripts/anysso.js status --json     # saved sessions: host, account, user, kind, expiry (no values)
+node scripts/anysso.js doctor --json     # Node, Playwright, Chromium, the login window's browser, consent
+node scripts/anysso.js config check      # validate the resolved config
 node scripts/anysso.js consent --revoke  # stop reading browser cookies
 ```
 
-Exit codes: `0` ok, `1` not logged in or unexpected error, `2` usage, `3` missing dependency
-(`npm i -g playwright && npx playwright install chromium`), `4` no browser for the login window,
-`5` the window did not open, `6` the user closed the window, `7` timeout, `8` verify rejected the
-session, `9` WSL needs `networkingMode=mirrored`.
-
 ## Known limits
 
-- Browser import copies **cookies only**. Sites that keep the login only in `localStorage` (some
-  SPAs) need the login window once; the saved session then carries `localStorage` too.
-- Linux Chromium: GNOME keyring via `secret-tool`; KWallet-stored keys are not read.
+- Browser import copies cookies only. A site that keeps its sign-in in storage needs one login through
+  the route or the window; the saved session then carries its storage.
+- Linux Chromium cookies are decrypted through the GNOME keyring (`secret-tool`).

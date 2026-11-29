@@ -14,7 +14,7 @@ test('siteOf picks the registrable site', () => {
   assert.equal(P.siteOf('app.acme.coop.py'), 'acme.coop.py');
   assert.equal(P.siteOf('hr.acme.ltd.uk'), 'acme.ltd.uk');
   assert.equal(P.siteOf('a.b.co.uk'), 'b.co.uk');
-  assert.equal(P.siteOf('login.shop.example.io'), 'example.io'); // 2-letter TLD, no second-level label
+  assert.equal(P.siteOf('login.shop.example.io'), 'example.io');
   assert.equal(P.siteOf('localhost:8080'), 'localhost');
   assert.equal(P.siteOf('10.0.0.5'), '10.0.0.5');
   assert.equal(P.siteOf('intranet'), 'intranet');
@@ -52,7 +52,7 @@ test('isDenylisted matches globs over host and hostname', () => {
 test('userRoute substitutes {user} and validates the alias', () => {
   const users = { alice: '1001', bob: '1002' };
   assert.equal(P.userRoute('/dev/login?u={user}', users, 'alice'), '/dev/login?u=1001');
-  assert.equal(P.userRoute('/dev/login', users, undefined), '/dev/login'); // no placeholder: user optional
+  assert.equal(P.userRoute('/dev/login', users, undefined), '/dev/login');
   assert.throws(() => P.userRoute('/x?u={user}', users, undefined), /needs a user/);
   assert.throws(() => P.userRoute('/x?u={user}', users, 'ghost'), /unknown user/);
 });
@@ -220,11 +220,10 @@ test('hint decisions: own login form needs no login.start; handshake needs a tar
   assert.equal(P.hintOwnLoginForm({ state: 'elsewhere', host: 'app.test', hasStart: false }), null);
   assert.match(P.hintHandshake({ trail: ['idp.test/login', 'app.test/auth'], host: 'app.test' }), /did not authorize/);
   assert.match(P.hintHandshake({ trail: ['app.test/gate/callback', 'idp.test/x'], host: 'app.test' }), /did not authorize/);
-  assert.equal(P.hintHandshake({ trail: ['app.test/auth', 'app.test/err'], host: 'app.test' }), null); // last target page is not a handshake
+  assert.equal(P.hintHandshake({ trail: ['app.test/auth', 'app.test/err'], host: 'app.test' }), null);
   assert.equal(P.hintHandshake({ trail: ['app.test/author'], host: 'app.test' }), null);
 });
 
-// --- login window: browser candidates, install hints, WSL mirrored, window title pattern ---
 const has = (...paths) => (p) => paths.includes(p);
 const noWhich = () => null;
 const ident = (p) => p;
