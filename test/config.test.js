@@ -58,12 +58,13 @@ test('resolvePath honors precedence flag > project > ANYSSO_HOME', () => {
     fs.mkdirSync(path.join(home), { recursive: true });
     const homeCfg = write('sites.json', { sites: [] });
     fs.copyFileSync(homeCfg, path.join(home, 'sites.json'));
-    assert.equal(config.resolvePath(undefined, proj).origin, 'ANYSSO_HOME');
-    fs.writeFileSync(path.join(proj, '.anysso.json'), '{"sites":[]}');
-    assert.equal(config.resolvePath(undefined, proj).origin, 'project');
+    assert.equal(config.resolvePath(undefined, {}).origin, 'ANYSSO_HOME');
+    const envFile = write('env.json', { sites: [] });
+    assert.equal(config.resolvePath(undefined, { ANYSSO_CONFIG: envFile }).origin, 'ANYSSO_CONFIG');
     const flag = write('flag.json', { sites: [] });
-    assert.equal(config.resolvePath(flag, proj).origin, 'flag');
-    assert.throws(() => config.resolvePath(path.join(tmp, 'missing.json'), proj), /not found/);
+    assert.equal(config.resolvePath(flag, { ANYSSO_CONFIG: envFile }).origin, 'flag');
+    assert.throws(() => config.resolvePath(path.join(tmp, 'missing.json'), {}), /not found/);
+    assert.throws(() => config.resolvePath(undefined, { ANYSSO_CONFIG: path.join(tmp, 'missing.json') }), /not found/);
   } finally {
     if (prevHome === undefined) delete process.env.ANYSSO_HOME; else process.env.ANYSSO_HOME = prevHome;
     fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(proj, { recursive: true, force: true });
@@ -99,17 +100,6 @@ test('the route stays on the target origin', () => {
   assert.match(r.blocked, /target origin/);
   const ok = config.resolveLogin({}, { ...site, login: { route: '/dev-login?user={user}' } }, 'alice', 'http://localhost:3000/app', 'localhost:3000', 'localhost');
   assert.equal(ok.url, 'http://localhost:3000/dev-login?user=1001');
-});
-
-test('a project file cannot weaken security unless trusted', () => {
-  const site = { match: 'x', insecure: true, testOnly: true, loggedIn: '#me' };
-  const t = config.trustedSite(site, 'project', {});
-  assert.deepEqual(t.dropped, ['insecure', 'testOnly']);
-  assert.equal(t.site.insecure, undefined);
-  assert.equal(t.site.loggedIn, '#me');
-  assert.deepEqual(config.trustedSite(site, 'project', { ANYSSO_TRUST_PROJECT_CONFIG: '1' }).dropped, []);
-  assert.deepEqual(config.trustedSite(site, 'flag', {}).dropped, []);
-  assert.deepEqual(config.trustedSite(site, 'ANYSSO_HOME', {}).dropped, []);
 });
 
 test('login.start must be a non-empty string', () => {

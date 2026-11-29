@@ -1,6 +1,9 @@
 'use strict';
 
-const SCHEMA = Object.freeze({ login: 'anysso.login/1', status: 'anysso.status/1', doctor: 'anysso.doctor/1', export: 'anysso.export/1' });
+const SCHEMA = Object.freeze({
+  login: 'anysso.login/1', status: 'anysso.status/1', doctor: 'anysso.doctor/1', export: 'anysso.export/1',
+  config: 'anysso.config/1', consent: 'anysso.consent/1', logout: 'anysso.logout/1', help: 'anysso.help/1',
+});
 
 const EXIT = Object.freeze({
   ok: 0, not_logged_in: 1, error: 1, usage: 2, missing_dependency: 3, needs_browser: 4,
@@ -12,7 +15,7 @@ const REASONS = Object.freeze(new Set([
   'route_refused_denylist', 'route_off_origin', 'unknown_user', 'config_not_found', 'config_invalid',
   'invalid_argument', 'no_consent', 'no_browser_session', 'browser_session_rejected', 'verify_failed',
   'window_closed_by_user', 'timeout', 'window_failed', 'needs_browser', 'needs_wsl_mirrored',
-  'missing_dependency', 'unexpected',
+  'missing_dependency', 'network_error', 'no_token', 'unexpected',
 ]));
 
 /** A failure of one login stage, carrying the machine reason and the exit code of that stage. */
@@ -41,7 +44,7 @@ function success(f) {
 function failure(f) {
   if (!REASONS.has(f.reason)) throw new Error('unknown failure reason: ' + f.reason);
   return {
-    schema: SCHEMA.login, ok: false, stage: f.stage, reason: f.reason, message: f.message,
+    schema: f.schema || SCHEMA.login, ok: false, stage: f.stage, reason: f.reason, message: f.message,
     host: f.host ?? null, account: f.account ?? null, user: f.user ?? null,
     landed: f.landed ?? null, trail: f.trail || [], hints: f.hints || [], events: f.events ?? null,
   };

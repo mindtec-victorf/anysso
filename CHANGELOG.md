@@ -24,4 +24,9 @@ AnySSO signs in once to any web system and hands the session to scripts, tests a
   timed JSON line per step.
 - **Config:** `loggedIn`, `loggedOut`, `check`, `ttl` and `probe` join `login`, `users`, `verify`,
   `afterLogin`, `cookieSites`, `timeout`, `insecure`, `testOnly` and `denylist`.
-- **TLS:** `insecure` applies to the target host only.
+- **TLS:** `insecure` applies to the target host only, in HTTP, the headless browser and the login window.
+- **Nothing in your projects:** the config comes from `--config`, `ANYSSO_CONFIG` or
+  `$ANYSSO_HOME/sites.json`; AnySSO reads and writes no file in the repository it is used in.
+- **Hardening:** every request has a total deadline; login routes cannot redirect off the target
+  origin; session and lock names are collision-free; stale locks expire; saved metadata keeps no
+  credentials or query strings.

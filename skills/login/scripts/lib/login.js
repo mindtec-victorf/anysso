@@ -27,7 +27,7 @@ function loadSite(configFile, host, hostname) {
   if (!found) return { cfg: null, site: {}, file: null };
   const r = config.load(found.file);
   if (r.problems.length) throw new AnyssoError('usage', 'config_invalid', `invalid config ${found.file}: ${r.problems.join('; ')}`, { problems: r.problems });
-  const site = config.trustedSite(P.matchSite(r.config, host, hostname) || {}, found.origin).site;
+  const site = P.matchSite(r.config, host, hostname) || {};
   return { cfg: r.config, site, file: found.file };
 }
 
@@ -46,7 +46,7 @@ function routeOf(cfg, site, user, url, host, hostname) {
 function resolveOnOrigin(raw, url, key) {
   if (!raw) return null;
   const r = P.resolveVerify(raw, url);
-  if (!r) throw new AnyssoError('usage', 'invalid_argument', `${key} ${raw} must resolve to ${new URL(url).origin}`);
+  if (!r) throw new AnyssoError('usage', 'invalid_argument', `${key} must resolve to ${new URL(url).origin}`);
   return r;
 }
 
@@ -56,10 +56,11 @@ const pathsOf = (urls) => urls.map(P.pagePath).filter(Boolean);
 async function login(target, opts = {}) {
   const emit = opts.emit || noop;
   const url = target.href, host = target.host, hostname = target.hostname, origin = target.origin;
-  const { cfg, site } = loadSite(opts.configFile, host, hostname);
+  const { cfg, site, file } = loadSite(opts.configFile, host, hostname);
   const user = opts.user ?? null;
   if (user !== null && !(site.users && Object.prototype.hasOwnProperty.call(site.users, user))) {
-    throw new AnyssoError('usage', 'unknown_user', `unknown user "${user}" (known: ${Object.keys(site.users || {}).join(', ') || 'none'})`);
+    const where = file ? `known in ${file}: ${Object.keys(site.users || {}).join(', ') || 'none'}` : `no site config found; pass --config, set ANYSSO_CONFIG or create ${config.homeFile()}`;
+    throw new AnyssoError('usage', 'unknown_user', `unknown user "${user}" (${where})`);
   }
   const route = routeOf(cfg, site, user, url, host, hostname);
   const verifyUrl = resolveOnOrigin(opts.verify || site.verify, url, 'verify');
@@ -106,7 +107,9 @@ function learnHosts(run, urls) {
 
 async function anonymous(run) {
   if (!run.anonymous) {
-    try { run.anonymous = await http().anonymousOf(run.url, { insecure: run.insecure }); } catch (_) { run.anonymous = { url: run.url, status: 0 }; }
+    let a;
+    try { a = await http().anonymousOf(run.url, { insecure: run.insecure }); } catch (_) { a = { url: run.url, status: 0 }; }
+    run.anonymous = { url: cleanUrl(a.url), status: a.status };
   }
   return run.anonymous;
 }
@@ -171,14 +174,27 @@ async function revalidate(run, saved) {
 
 function routeHint(run, landed) {
   const who = run.user ? `user "${run.user}" (id ${run.route.id})` : 'the configured user';
-  return `the login route for ${who} ended on ${landed}: does that test user exist in this environment?`;
+  if (landed && P.isLoginUrl('https://' + landed)) return `the login route for ${who} ended on ${landed}: does that test user exist in this environment?`;
+  return `the login route for ${who} ran, but ${landed || 'the target'} shows no sign-in proof: check that the URL is a page that requires sign-in and that the loggedIn marker exists on it`;
+}
+
+function cleanUrl(url) {
+  try { const u = new URL(url); return u.origin + u.pathname; } catch (_) { return null; }
 }
 
 async function routeLogin(run) {
   if (run.probeMode !== 'browser') {
     const jar = new (http().CookieJar)();
-    const first = await http().request(run.route.url, { jar, insecure: run.insecure });
+    const first = await http().request(run.route.url, { jar, insecure: run.insecure, stayOn: run.origin });
     pathsOf(first.trail).forEach((t) => P.pushTrail(run.trail, t));
+    if (first.offOrigin) {
+      let away = null;
+      try { away = new URL(first.headers.location, first.url).host; } catch (_) { away = 'another host'; }
+      run.reason = 'route_off_origin';
+      hint(run, `the login route redirects to ${away}; a login route must sign in on ${run.origin}`);
+      run.emit('strategy', false, { name: 'route', reason: 'route_off_origin' });
+      return null;
+    }
     if (first.setCookie) {
       const anon = await anonymous(run);
       const h = await httpPage(run, jar.list(), anon);
@@ -288,6 +304,7 @@ async function finish(run, candidate, method) {
   if (!(await verifies(run, { ...candidate, state, sessionStorage }, kind))) {
     run.reason = 'verify_failed';
     hint(run, P.hintHandshake({ trail: candidate.trail || [], host: run.host }));
+    hint(run, `${P.pagePath(run.verifyUrl)} did not open signed in with the ${method} session: check the verify page and the user`);
     run.emit('strategy', false, { name: method, reason: 'verify_failed' });
     return null;
   }
@@ -296,7 +313,7 @@ async function finish(run, candidate, method) {
   const meta = {
     host: run.host, origin: run.origin, user: run.user, method, kind, probe: candidate.probe, validatedAt,
     expiresAt: store.expiresAtOf(state.cookies), anonymous: candidate.anonymous || run.anonymous || null,
-    check: candidate.check || null, tokens, landed: candidate.landed || null,
+    check: candidate.check || null, tokens, landed: candidate.landed || null, verify: run.verifyUrl,
   };
   const files = store.saveSession(run.host, run.account, { state, sessionStorage, meta });
   if (WEAK_PROOFS.has(candidate.proof) && !run.markers.selector && !run.markers.loggedInText) {
@@ -314,7 +331,10 @@ function resultOf(run, f) {
 async function ladder(run) {
   const saved = run.opts.fresh ? null : store.loadSession(run.host, run.account);
   const usable = saved && (saved.meta.user ?? null) === run.user ? saved : null;
-  if (usable && run.ttl > 0 && Date.now() - Date.parse(usable.meta.validatedAt) < run.ttl * 1000) {
+  const fresh = usable && run.ttl > 0 && Date.now() - Date.parse(usable.meta.validatedAt) < run.ttl * 1000;
+  const alive = usable && (!usable.meta.expiresAt || Date.parse(usable.meta.expiresAt) > Date.now());
+  const verified = usable && (!run.verifyUrl || usable.meta.verify === run.verifyUrl);
+  if (fresh && alive && verified) {
     run.emit('strategy', true, { name: 'cached' });
     return resultOf(run, { method: 'cached', kind: usable.meta.kind, probe: usable.meta.probe, validatedAt: usable.meta.validatedAt, expiresAt: usable.meta.expiresAt, files: usable.files, landed: usable.meta.landed || null });
   }
@@ -338,7 +358,8 @@ async function ladder(run) {
     if (c) { const r = await finish(run, c, 'browser'); if (r) return r; }
   }
   if (run.opts.noWindow) {
-    run.emit('not_logged_in', false, { reason: run.reason });
+    if (run.reason === 'verify_failed') throw new AnyssoError('verify_failed', 'verify_failed', 'signed in, but the verify page did not open signed in', { landed: run.landed, trail: run.trail, hints: run.hints });
+    if (run.reason === 'no_consent') hint(run, 'ask the user to run `anysso consent` to reuse their browser session, or configure a login route');
     throw new AnyssoError('not_logged_in', run.reason, `not signed in to ${run.host} and --no-window was given`, { landed: run.landed, trail: run.trail, hints: run.hints });
   }
   const c = await loginWindow(run);

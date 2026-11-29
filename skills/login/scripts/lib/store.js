@@ -5,12 +5,16 @@ const path = require('path');
 
 const SEED_KEY = '__anysso_seeded';
 const LOCK_POLL_MS = 50;
+const LOCK_BEAT_MS = 2000;
+const LOCK_STALE_MS = 10000;
 
 /** Root folder of everything AnySSO keeps on disk. */
 const HOME = () => process.env.ANYSSO_HOME || path.join(os.homedir(), '.anysso');
 
 /** File-system-safe form of a host or account name. */
-const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]/g, '_');
+const safe = (s) => [...Buffer.from(String(s), 'utf8')]
+  .map((b) => (/[A-Za-z0-9_-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '%' + b.toString(16).toUpperCase().padStart(2, '0')))
+  .join('') || '%';
 
 function ensureDir(d) {
   fs.mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -66,7 +70,10 @@ function loadSession(host, account = 'default') {
   const dir = sessionDir(host, account);
   const files = filesOf(dir);
   try {
-    return { state: readJson(files.state), sessionStorage: readJson(files.sessionStorage), meta: readJson(path.join(dir, 'meta.json')), files };
+    const session = { state: readJson(files.state), sessionStorage: readJson(files.sessionStorage), meta: readJson(path.join(dir, 'meta.json')), files };
+    const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    if (!isObject(session.state) || !Array.isArray(session.state.cookies) || !isObject(session.meta) || !isObject(session.sessionStorage)) return null;
+    return session;
   } catch (_) {
     return null;
   }
@@ -157,16 +164,23 @@ async function withLock(host, account, fn, { timeoutMs }) {
     const seen = readOrNull(file);
     if (seen === null) continue;
     const pid = Number(seen.split(':')[0]) || 0;
-    if (!pid || !alive(pid)) { takeOverStale(file, seen); continue; }
+    let age = 0;
+    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch (_) { continue; }
+    if (!pid || !alive(pid) || age > LOCK_STALE_MS) { takeOverStale(file, seen); continue; }
     if (Date.now() - t0 > timeoutMs) {
       const { AnyssoError } = require('./contract');
       throw new AnyssoError('timeout', 'timeout', `another AnySSO process held the session of ${host} for ${Math.round(timeoutMs / 1000)}s`, { pid });
     }
     await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
   }
+  const beat = setInterval(() => {
+    try { if (readOrNull(file) === token) { const now = new Date(); fs.utimesSync(file, now, now); } } catch (_) { return; }
+  }, LOCK_BEAT_MS);
+  beat.unref();
   try {
     return await fn();
   } finally {
+    clearInterval(beat);
     if (readOrNull(file) === token) fs.rmSync(file, { force: true });
   }
 }

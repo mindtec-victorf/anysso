@@ -10,7 +10,10 @@ const fields = {
 };
 
 test('schemas are versioned per command', () => {
-  assert.deepEqual({ ...SCHEMA }, { login: 'anysso.login/1', status: 'anysso.status/1', doctor: 'anysso.doctor/1', export: 'anysso.export/1' });
+  assert.deepEqual({ ...SCHEMA }, {
+    login: 'anysso.login/1', status: 'anysso.status/1', doctor: 'anysso.doctor/1', export: 'anysso.export/1',
+    config: 'anysso.config/1', consent: 'anysso.consent/1', logout: 'anysso.logout/1', help: 'anysso.help/1',
+  });
 });
 
 test('success carries schema, stage ready and every contract field', () => {

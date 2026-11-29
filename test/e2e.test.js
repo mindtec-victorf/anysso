@@ -94,7 +94,8 @@ test('not logged in + --no-window fails with exit 1', { skip: !havePw }, async (
 
 function seedSession() {
   const host = new URL(base).host;
-  const dir = path.join(home, 'sessions', host.replace(/[^A-Za-z0-9._-]/g, '_'), 'default');
+  const { safe } = require('../skills/login/scripts/lib/store');
+  const dir = path.join(home, 'sessions', safe(host), 'default');
   fs.mkdirSync(dir, { recursive: true });
   const cookies = [{ name: 'sid', value: 'good', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }];
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ cookies, origins: [] }));

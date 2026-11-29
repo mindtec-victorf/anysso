@@ -9,15 +9,13 @@ function homeFile() {
 }
 
 /** Finds the config file to use and where it came from. */
-function resolvePath(configFlag, cwd = process.cwd()) {
-  if (configFlag) {
-    if (fs.existsSync(configFlag)) return { file: configFlag, origin: 'flag' };
-    const e = new Error('config file not found: ' + configFlag); e.exitCode = 2; throw e;
-  }
-  for (const [file, origin] of [[path.join(cwd, '.anysso.json'), 'project'], [homeFile(), 'ANYSSO_HOME']]) {
+function resolvePath(configFlag, env = process.env) {
+  for (const [file, origin] of [[configFlag, 'flag'], [env.ANYSSO_CONFIG, 'ANYSSO_CONFIG']]) {
+    if (!file) continue;
     if (fs.existsSync(file)) return { file, origin };
+    const e = new Error('config file not found: ' + file); e.exitCode = 2; throw e;
   }
-  return null;
+  return fs.existsSync(homeFile()) ? { file: homeFile(), origin: 'ANYSSO_HOME' } : null;
 }
 
 /** Parses and validates a config file. */
@@ -31,7 +29,7 @@ function load(file) {
 /** Validates a parsed config object. */
 function validate(config) {
   const problems = [];
-  if (!config || typeof config !== 'object') return { config: null, problems: ['top level must be a JSON object'] };
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return { config: null, problems: ['top level must be a JSON object'] };
 
   const secrets = P.forbiddenKeys(config);
   if (secrets.length) problems.push('secret-bearing keys are not allowed in a config file (use a test user id, never a password): ' + secrets.join(', '));
@@ -107,14 +105,4 @@ function resolveLogin(config, site, user, targetUrl, host, hostname) {
   return { url: u.href, mode: 'route' };
 }
 
-/** Returns the site entry with the keys its config origin is allowed to set. */
-function trustedSite(site, origin, env = process.env) {
-  if (origin !== 'project' || env.ANYSSO_TRUST_PROJECT_CONFIG === '1') return { site, dropped: [] };
-  const dropped = ['insecure', 'testOnly'].filter((k) => site[k]);
-  if (!dropped.length) return { site, dropped };
-  const copy = { ...site };
-  for (const k of dropped) delete copy[k];
-  return { site: copy, dropped };
-}
-
-module.exports = { homeFile, resolvePath, load, validate, mergeSite, writeFile, resolveLogin, trustedSite };
+module.exports = { homeFile, resolvePath, load, validate, mergeSite, writeFile, resolveLogin };
