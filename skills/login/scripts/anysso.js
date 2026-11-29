@@ -337,7 +337,7 @@ function doctor() {
   ok(P.nodeAtLeast(process.versions.node, MIN_NODE), `Node ${process.versions.node} (>= ${MIN_NODE.join('.')} required)`);
   ok(cookies.sqliteAvailable(), 'node:sqlite (reads browser cookie databases)');
   let pw = null;
-  try { pw = require('./lib/browser').playwright(); } catch (_) { /* reported below */ }
+  try { pw = require('./lib/runtime').playwright(); } catch (_) { /* reported below */ }
   ok(!!pw, 'Playwright' + (pw ? '' : ' — npm i -g playwright'));
   if (pw) {
     let exe = '';

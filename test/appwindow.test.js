@@ -102,7 +102,7 @@ test('ignoreCertErrors lets the window open a self-signed https page (--insecure
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(d, 'k.pem'), '-out', path.join(d, 'c.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
   const srv = https.createServer({ key: fs.readFileSync(path.join(d, 'k.pem')), cert: fs.readFileSync(path.join(d, 'c.pem')) }, (q, r) => r.end('<title>ok</title>'));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const b = await require('../skills/login/scripts/lib/browser').playwright().chromium.launch();
+  const b = await require('../skills/login/scripts/lib/runtime').playwright().chromium.launch();
   try {
     const ctx = await b.newContext();
     const url = `https://127.0.0.1:${srv.address().port}/`;

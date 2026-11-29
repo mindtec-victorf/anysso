@@ -22,7 +22,7 @@ const VISIBLE_MIN_TRIES = 3; // after the page loaded, look for the window a few
 const portWaitMs = () => Number(process.env.ANYSSO_PORT_WAIT_MS) || 15000; // Edge needs a moment to write the port
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const playwright = () => require('./browser').playwright(); // lazy: browser.js requires this module
+const playwright = () => require('./runtime').playwright(); // lazy: browser.js requires this module
 
 // Windows side from WSL. Separate args: WSL interop quotes them itself (manual quotes break cmd.exe).
 const cmd = (...a) => cp.spawnSync('cmd.exe', ['/c', ...a], { cwd: '/mnt/c', encoding: 'utf8' });
