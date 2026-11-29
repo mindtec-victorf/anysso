@@ -1,19 +1,26 @@
-# AnySSO
+<p align="center">
+  <img src="docs/media/logo.svg" width="112" alt="AnySSO logo">
+</p>
 
-[![CI](https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml/badge.svg)](https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml)
-[![License: PolyForm Shield 1.0.0](https://img.shields.io/badge/license-PolyForm%20Shield%201.0.0-blue.svg)](LICENSE)
-![Windows](https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white)
-![WSL](https://img.shields.io/badge/WSL-supported-4E9A06?logo=linux&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)
-<br>
-![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=anthropic&logoColor=white)
-![Codex](https://img.shields.io/badge/Codex-CLI-412991?logo=openai&logoColor=white)
-![Cursor](https://img.shields.io/badge/Cursor-CLI-000000?logo=cursor&logoColor=white)
-![Gemini CLI](https://img.shields.io/badge/Gemini_CLI-CLI-8E75B2?logo=googlegemini&logoColor=white)
-![Any agent](https://img.shields.io/badge/any_agent-JSON_CLI-555555)
+<h1 align="center">AnySSO</h1>
 
-**Your AI agents and tests sign in to any web system as you — without ever seeing your password.**
+<p align="center"><b>Your AI agents and tests sign in to any web system as you — without ever seeing your password.</b></p>
+
+<p align="center">
+  <a href="https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml"><img src="https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Shield%201.0.0-blue.svg" alt="License: PolyForm Shield 1.0.0"></a>
+  <br>
+  <img src="https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white" alt="Windows">
+  <img src="https://img.shields.io/badge/WSL-supported-4E9A06?logo=linux&logoColor=white" alt="WSL">
+  <img src="https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white" alt="macOS">
+  <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black" alt="Linux">
+  <br>
+  <img src="https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=anthropic&logoColor=white" alt="Claude Code">
+  <img src="https://img.shields.io/badge/Codex-CLI-412991?logo=openai&logoColor=white" alt="Codex">
+  <img src="https://img.shields.io/badge/Cursor-CLI-000000?logo=cursor&logoColor=white" alt="Cursor">
+  <img src="https://img.shields.io/badge/Gemini_CLI-CLI-8E75B2?logo=googlegemini&logoColor=white" alt="Gemini CLI">
+  <img src="https://img.shields.io/badge/any_agent-JSON_CLI-555555" alt="Any agent">
+</p>
 
 ![An AI agent asks for a sign-in, the user signs in once in a small window, and the agent takes the screenshot](docs/media/login-window.gif)
 

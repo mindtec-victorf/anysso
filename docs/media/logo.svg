@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="AnySSO">
+  <defs>
+    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 6 L110 22 V58 C110 88 90 110 64 122 C38 110 18 88 18 58 V22 Z" fill="url(#shield)"/>
+  <path d="M64 6 L110 22 V58 C110 62 109.7 66 109 70 L19 70 C18.3 66 18 62 18 58 V22 Z" fill="url(#shine)"/>
+  <path d="M64 15 L101 28 V58 C101 82 85 100 64 111 C43 100 27 82 27 58 V28 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2.5"/>
+  <circle cx="64" cy="54" r="14" fill="#FFFFFF"/>
+  <path d="M57 62 H71 L75 90 H53 Z" fill="#FFFFFF"/>
+</svg>
