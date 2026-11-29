@@ -67,3 +67,49 @@ test('a lock left by a dead process is taken over', () => {
   assert.ok(l.release);
   l.release();
 });
+
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (_) { return false; } };
+const gone = async (pid) => { for (let i = 0; i < 30 && isAlive(pid); i++) await new Promise((r) => setTimeout(r, 100)); return !isAlive(pid); };
+
+test('a browser that never gives a debugging port is killed before the next one opens', async () => {
+  process.env.FAKE_BROWSER_MODE = 'hang';
+  const c = fake('edge');
+  try {
+    await assert.rejects(A.openAppWindow('https://x.test/', { box, title: 't', emit: () => {}, candidates: [c], wsl: false }));
+  } finally { process.env.FAKE_BROWSER_MODE = 'noport'; }
+  const pid = Number(fs.readFileSync(path.join(c.profile, 'fake.pid'), 'utf8'));
+  assert.ok(await gone(pid), 'fake browser still running: ' + pid);
+});
+
+test('bringToFront is best effort: no window bounds -> null, not a failure', async () => {
+  const ctx = { newCDPSession: async () => ({ send: async () => { throw new Error('Browser.getWindowForTarget not supported'); } }) };
+  const page = { bringToFront: async () => {} };
+  assert.deepEqual(await A.bringToFront(ctx, page, box), { windowId: null, bounds: null });
+});
+
+test('confirmVisible stops at once when the window was closed', async () => {
+  const page = { isClosed: () => true, evaluate: async () => { throw new Error('closed'); } };
+  const t0 = Date.now();
+  const r = await A.confirmVisible({ windows: true }, page, 't');
+  assert.equal(r.visible, 'closed');
+  assert.ok(Date.now() - t0 < 8000, 'took ' + (Date.now() - t0) + 'ms');
+});
+
+test('ignoreCertErrors lets the window open a self-signed https page (--insecure, loopback)', async () => {
+  const { execFileSync } = require('child_process');
+  const https = require('https');
+  const d = fs.mkdtempSync(path.join(home, 'tls-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(d, 'k.pem'), '-out', path.join(d, 'c.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
+  const srv = https.createServer({ key: fs.readFileSync(path.join(d, 'k.pem')), cert: fs.readFileSync(path.join(d, 'c.pem')) }, (q, r) => r.end('<title>ok</title>'));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const b = await require('../skills/login/scripts/lib/browser').playwright().chromium.launch();
+  try {
+    const ctx = await b.newContext();
+    const url = `https://127.0.0.1:${srv.address().port}/`;
+    await assert.rejects((await ctx.newPage()).goto(url), /CERT|SSL/);
+    await A.ignoreCertErrors(b);
+    const page = await ctx.newPage();
+    await page.goto(url);
+    assert.equal(await page.title(), 'ok');
+  } finally { await b.close(); srv.close(); }
+});

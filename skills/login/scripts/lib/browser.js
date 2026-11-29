@@ -182,7 +182,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   let last = null; // latest snapshot; on failure the caller reads it to hint
   let win = null;
   try {
-    win = await openAppWindow(startUrl, { box: popupBox(size), title: tag, emit });
+    win = await openAppWindow(startUrl, { box: popupBox(size), title: tag, emit, insecure });
     let closed = false;
     win.browser.on('disconnected', () => { closed = true; });
     trackHosts(win.ctx, hosts, trail);

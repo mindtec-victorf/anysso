@@ -137,12 +137,46 @@ function launchArgs(c, url, box) {
   return a;
 }
 
-async function spawnAndConnect(c, url, box) {
+/**
+ * Stop a browser we started that never became usable, so it cannot leave a second login window.
+ * Windows (native or from WSL): by its own --user-data-dir, since the WSL spawn pid is Linux-side.
+ */
+function killBrowser(c, child) {
+  if (c.windows || process.platform === 'win32') {
+    const needle = ('--user-data-dir=' + c.profile).replace(/'/g, "''");
+    cp.spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${needle}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`],
+    { cwd: isWsl() ? '/mnt/c' : undefined, encoding: 'utf8', timeout: POWERSHELL_TIMEOUT_MS });
+    return;
+  }
+  if (!child || !child.pid) return;
+  try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { // detached: its own process group
+    try { process.kill(child.pid, 'SIGKILL'); } catch (__) { /* already gone */ }
+  }
+}
+
+// Browsers this process started and has not closed yet: killAll() stops them when we are killed.
+const live = new Map(); // started -> candidate
+
+/** Stop every browser this process started (signal handler: no window may outlive us). */
+function killAll() {
+  for (const [started, c] of live) killBrowser(c, started.child);
+  live.clear();
+}
+
+/** Accept the target's self-signed certificate in the window (--insecure, loopback hosts). */
+async function ignoreCertErrors(browser) {
+  await (await browser.newBrowserCDPSession()).send('Security.setIgnoreCertificateErrors', { ignore: true });
+}
+
+async function spawnAndConnect(c, url, box, started) {
   await closeOrphan(c);
   if (!c.windows) fs.mkdirSync(c.profile, { recursive: true, mode: 0o700 });
   removePortFile(c);
   let spawnErr = null;
   const child = cp.spawn(c.exe, launchArgs(c, url, box), { cwd: c.windows ? '/mnt/c' : undefined, stdio: 'ignore', detached: true });
+  started.child = child;
+  live.set(started, c);
   child.on('error', (e) => { spawnErr = e; });
   child.unref();
   let port = '';
@@ -155,8 +189,18 @@ async function spawnAndConnect(c, url, box) {
   return playwright().chromium.connectOverCDP('http://127.0.0.1:' + port);
 }
 
-/** Force the window to the front at the given box and read its bounds back (proof it exists). */
+/**
+ * Force the window to the front at the given box and read its bounds back. Best effort: some
+ * backends (WSLg X11, some Wayland compositors) lack window bounds; then { windowId: null, bounds: null }.
+ */
 async function bringToFront(ctx, page, box) {
+  try { return await raise(ctx, page, box); } catch (_) {
+    await page.bringToFront().catch(() => {});
+    return { windowId: null, bounds: null };
+  }
+}
+
+async function raise(ctx, page, box) {
   const cdp = await ctx.newCDPSession(page);
   const { windowId } = await cdp.send('Browser.getWindowForTarget');
   const set = (bounds) => cdp.send('Browser.setWindowBounds', { windowId, bounds }).catch(() => {});
@@ -178,11 +222,12 @@ function windowPid(title) {
   return pid > 0 ? pid : null;
 }
 
-/** true when Windows shows the window, 'unconfirmed' when it never did, 'cdp' off Windows. */
+/** true when Windows shows the window, 'unconfirmed' when it never did, 'closed', or 'cdp' off Windows. */
 async function confirmVisible(c, page, title) {
   if (!c.windows && process.platform !== 'win32') return { visible: 'cdp', pid: null };
   let tries = 0;
   for (const t0 = Date.now(); Date.now() - t0 < VISIBLE_WAIT_MS; tries++) {
+    if (page.isClosed()) return { visible: 'closed', pid: null }; // the user closed it: no need to look
     const pid = windowPid(title);
     if (pid) return { visible: true, pid };
     const loaded = await page.evaluate(() => document.readyState !== 'loading').catch(() => false);
@@ -197,7 +242,7 @@ async function confirmVisible(c, page, title) {
  * Emits browser_tried (per failure), browser_found and window_open. `candidates`, `wsl` and
  * `mirrored` are for tests; by default they come from this machine.
  */
-async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored }) {
+async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored, insecure }) {
   const isW = wsl === undefined ? isWsl() : wsl;
   let list = candidates || listCandidates();
   if (isW && list.some((c) => c.windows) && !(mirrored === undefined ? wslMirroredNow() : mirrored)) {
@@ -219,22 +264,27 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored 
   const tried = [];
   for (const c of list) {
     let browser = null;
+    const started = {};
     try {
-      browser = await spawnAndConnect(c, url, box);
+      browser = await spawnAndConnect(c, url, box, started);
+      if (insecure) await ignoreCertErrors(browser);
       emit('browser_found', true, { name: c.name, exe: c.exe });
       const ctx = browser.contexts()[0];
       for (let i = 0; i < 20 && !ctx.pages().length; i++) await sleep(CDP_POLL_MS);
       const page = ctx.pages().find((p) => /^https?:/.test(p.url())) || ctx.pages()[0];
       if (!page) throw new Error('no window');
+      if (insecure) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {}); // it may sit on a certificate error
       await ctx.addInitScript(keepTitle, title);
       for (const p of ctx.pages()) await p.evaluate(keepTitle, title).catch(() => {});
       const { windowId, bounds } = await bringToFront(ctx, page, box);
       const seen = await confirmVisible(c, page, title);
       emit('window_open', true, { name: c.name, pid: seen.pid, windowId, bounds, title: await page.title().catch(() => null), visible: seen.visible });
       const b = browser;
-      return { ctx, browser: b, page, candidate: c, windowId, close: () => closeBrowser(b) };
+      return { ctx, browser: b, page, candidate: c, windowId, close: async () => { await closeBrowser(b); live.delete(started); } };
     } catch (e) {
       if (browser) await closeBrowser(browser);
+      else killBrowser(c, started.child);
+      live.delete(started);
       const reason = String(e.message).split('\n')[0];
       tried.push({ name: c.name, exe: c.exe, reason });
       emit('browser_tried', false, { name: c.name, exe: c.exe, reason });
@@ -243,4 +293,4 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored 
   throw new StageError('window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
 }
 
-module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd };
+module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, ignoreCertErrors, killAll };
