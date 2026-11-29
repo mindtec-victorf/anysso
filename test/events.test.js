@@ -37,5 +37,5 @@ test('events carry durationMs and the run event carries version', () => {
 });
 
 test('runFile names the events file after host and account', () => {
-  assert.equal(runFile('/h', 'a.b:8080', 'x y'), path.join('/h', 'runs', 'a.b_8080_x_y.ndjson'));
+  assert.equal(runFile('/h', 'a.b:8080', 'x y'), path.join('/h', 'runs', 'a%2Eb%3A8080_x%20y.ndjson'));
 });

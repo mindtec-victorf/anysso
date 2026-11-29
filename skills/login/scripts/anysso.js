@@ -28,7 +28,7 @@ Usage:
 Login options:
   --user <alias>         test user of the config's "users" (also the account, unless --account is given)
   --account <name>       keep several identities per host (default: the user alias, or "default")
-  --config <file.json>   site config; default ./.anysso.json, then $ANYSSO_HOME/sites.json
+  --config <file.json>   site config; default $ANYSSO_CONFIG, then $ANYSSO_HOME/sites.json
   --fresh                ignore the saved session
   --no-browser           do not read your browsers' cookies
   --no-window            never open the login window
@@ -75,8 +75,9 @@ function usage(message) {
 function targetOf(raw) {
   if (!raw) throw usage('missing <url>');
   let u;
-  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw); } catch (_) { throw usage('invalid URL: ' + raw); }
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw); } catch (_) { throw usage('invalid URL'); }
   if (!/^https?:$/.test(u.protocol)) throw usage('only http(s) URLs are supported');
+  if (u.hostname.endsWith('.')) u.hostname = u.hostname.replace(/\.+$/, '');
   return u;
 }
 
@@ -124,10 +125,8 @@ async function login(u, o) {
     out(o.json ? JSON.stringify(r) : r.files.state);
     return 0;
   } catch (e) {
-    if (e instanceof AnyssoError) {
-      e.result = { host: u.host, account, user: o.user ?? null, events: ev.file };
-      emit(e.stage, false, { reason: e.reason, message: e.message });
-    }
+    e.result = { host: u.host, account, user: o.user ?? null, events: ev.file };
+    emit(e.stage || 'error', false, { reason: e.reason || 'unexpected', message: e.message });
     throw e;
   }
 }
@@ -138,21 +137,31 @@ function sessionFor(u, o) {
   return s;
 }
 
+function bearerOf(s, u) {
+  const jwt = P.findToken({ ...s.state, tokens: s.meta.tokens || [] }, u.href);
+  if (jwt) return jwt;
+  const header = s.meta.check && s.meta.check.header;
+  const m = /^Bearer\s+(\S+)$/i.exec(header || '');
+  return m ? m[1] : null;
+}
+
+const FORMATS = ['header', 'netscape', 'cookies', 'state', 'token', 'session-storage', 'init-script'];
+
 function exportSession(u, o) {
-  const s = sessionFor(u, o);
   const f = o.format || 'header';
+  if (!FORMATS.includes(f)) throw usage(`unknown --format: ${f} (${FORMATS.join(' | ')})`);
+  const s = sessionFor(u, o);
   const formats = {
     header: () => P.cookieHeader(s.state.cookies, u.href),
     netscape: () => P.netscapeJar(s.state.cookies).trimEnd(),
     cookies: () => JSON.stringify(s.state.cookies.filter((c) => P.cookieMatchesUrl(c, u.href)), null, 2),
     state: () => s.files.state,
-    token: () => P.findToken({ ...s.state, tokens: s.meta.tokens || [] }, u.href),
+    token: () => bearerOf(s, u),
     'session-storage': () => JSON.stringify(s.sessionStorage, null, 2),
     'init-script': () => fs.readFileSync(s.files.initScript, 'utf8').trimEnd(),
   };
-  if (!formats[f]) throw usage(`unknown --format: ${f} (${Object.keys(formats).join(' | ')})`);
   const value = formats[f]();
-  if (!value) throw new AnyssoError('not_logged_in', 'no_session', `no bearer token in the session for ${u.origin}; use --format header`);
+  if (!value) throw new AnyssoError('not_logged_in', 'no_token', `no bearer token in the session for ${u.origin}; use --format header`);
   out(o.json ? JSON.stringify({ schema: SCHEMA.export, ok: true, format: f, value }) : value);
   return 0;
 }
@@ -181,15 +190,17 @@ function logout(arg, o) {
       if (lad) for (const s of ['', '-chrome', '-custom']) W.cmd('rmdir', '/s', '/q', lad + '\\anysso' + s);
     }
   }
-  if (o.all) { fs.rmSync(path.join(store.HOME(), 'sessions'), { recursive: true, force: true }); return 0; }
-  if (!arg) { if (o['forget-window']) return 0; throw usage('missing <url|host> (or --all)'); }
-  const n = store.removeSession(targetOf(arg).host, o.account);
+  const done = (removed) => { if (o.json) out(JSON.stringify({ schema: SCHEMA.logout, ok: true, removed })); return 0; };
+  if (o.all) { const n = store.listSessions().length; fs.rmSync(path.join(store.HOME(), 'sessions'), { recursive: true, force: true }); return done(n); }
+  if (!arg) { if (o['forget-window']) return done(0); throw usage('missing <url|host> (or --all)'); }
+  const n = store.removeSession(targetOf(arg).host, o.account || o.user);
   logger(o)(n ? `removed ${n} session(s)` : 'no session for that host');
-  return 0;
+  return done(n);
 }
 
 function consent(o) {
   store.setConsent(!o.revoke);
+  if (o.json) out(JSON.stringify({ schema: SCHEMA.consent, ok: true, granted: !o.revoke }));
   return 0;
 }
 
@@ -254,10 +265,10 @@ function configAdd(o) {
   const merged = config.mergeSite(existing, site);
   const { problems } = config.validate(merged);
   if (problems.length) throw new AnyssoError('usage', 'config_invalid', 'invalid site entry: ' + problems.join('; '));
+  if (o.yes) config.writeFile(file, merged);
+  if (o.json) { out(JSON.stringify({ schema: SCHEMA.config, ok: true, file, site, written: !!o.yes })); return 0; }
   out(JSON.stringify(site, null, 2) + '\nfile: ' + file);
-  if (!o.yes) { out('dry run: pass --yes to write'); return 0; }
-  config.writeFile(file, merged);
-  out('written');
+  out(o.yes ? 'written' : 'dry run: pass --yes to write');
   return 0;
 }
 
@@ -266,8 +277,12 @@ function configCommand(arg, o) {
   if (arg && arg !== 'check') throw usage(`unknown config subcommand: ${arg} (config check | config add)`);
   let found;
   try { found = config.resolvePath(o.config); } catch (e) { throw new AnyssoError('usage', 'config_not_found', e.message); }
-  if (!found) { out(`no config file (looked for --config, ./.anysso.json, ${config.homeFile()})`); return 0; }
-  const { problems } = config.load(found.file);
+  const problems = found ? config.load(found.file).problems : [];
+  if (o.json) {
+    out(JSON.stringify({ schema: SCHEMA.config, ok: !problems.length, file: found ? found.file : null, origin: found ? found.origin : null, problems }));
+    return problems.length ? 2 : 0;
+  }
+  if (!found) { out(`no config file (looked for --config, ANYSSO_CONFIG, ${config.homeFile()})`); return 0; }
   if (!problems.length) { out(`ok   ${found.file} (${found.origin}): valid`); return 0; }
   out(`FAIL ${found.file} (${found.origin}):\n` + problems.map((p) => '  - ' + p).join('\n'));
   return 2;
@@ -275,8 +290,9 @@ function configCommand(arg, o) {
 
 async function main(argv) {
   const { cmd, arg, o } = parse(argv);
-  if (o.version) { out(VERSION); return 0; }
-  if (o.help || !cmd || cmd === 'help') { process.stdout.write(HELP); return cmd || o.help ? 0 : 2; }
+  if (o.version) { out(o.json ? JSON.stringify({ schema: SCHEMA.help, ok: true, version: VERSION }) : VERSION); return 0; }
+  if (o.help || cmd === 'help') { if (o.json) out(JSON.stringify({ schema: SCHEMA.help, ok: true, version: VERSION, usage: HELP })); else process.stdout.write(HELP); return 0; }
+  if (!cmd) { if (o.json) throw usage('missing command (login, export, status, logout, consent, doctor, config)'); process.stdout.write(HELP); return 2; }
   switch (cmd) {
     case 'login': return login(targetOf(arg), o);
     case 'export': return exportSession(targetOf(arg), o);
@@ -289,16 +305,18 @@ async function main(argv) {
   }
 }
 
-function report(e, json) {
+const SCHEMA_OF = { login: SCHEMA.login, export: SCHEMA.export, status: SCHEMA.status, doctor: SCHEMA.doctor, config: SCHEMA.config, consent: SCHEMA.consent, logout: SCHEMA.logout };
+
+function report(e, json, cmd) {
   const known = e instanceof AnyssoError;
   const stage = known ? e.stage : 'error';
   const reason = known ? e.reason : 'unexpected';
-  const message = String(e.message).split('\n')[0];
-  if (json) out(JSON.stringify(failure({ stage, reason, message, ...(e.result || {}), ...(known ? e.data : {}) })));
+  const message = String(e.message).split('\n')[0] || 'unexpected error';
+  if (json) out(JSON.stringify(failure({ schema: SCHEMA_OF[cmd] || SCHEMA.login, stage, reason, message, ...(e.result || {}), ...(known ? e.data : {}) })));
   else process.stderr.write(`anysso: ${message}\n`);
   if (!known && process.env.ANYSSO_DEBUG) process.stderr.write(e.stack + '\n');
   return known ? e.exitCode : 1;
 }
 
 const argv = process.argv.slice(2);
-main(argv).then((code) => { process.exitCode = code; }, (e) => { process.exitCode = report(e, argv.includes('--json')); });
+main(argv).then((code) => { process.exitCode = code; }, (e) => { process.exitCode = report(e, argv.includes('--json'), argv.find((a) => !a.startsWith('-'))); });

@@ -124,8 +124,9 @@ curl -H "Cookie: $(anysso export https://app.acme.com/api/me)" https://app.acme.
 
 ### Site config
 
-A JSON file defines login routes, test-user ids and per-site options. Minimal example
-(`./.anysso.json`):
+A JSON file defines login routes, test-user ids and per-site options. It lives outside your
+repositories, in `~/.anysso/sites.json` or any file passed with `--config` or `ANYSSO_CONFIG`; AnySSO
+never reads or writes files in the project you test. Minimal example:
 
 ```json
 {
@@ -210,9 +211,8 @@ site config). The exception covers the target host only, never the identity prov
 - **At rest:** sessions live in `~/.anysso/sessions/<host>/<account>/` as files with mode `0600`, in
   directories with mode `0700`, the same model as `~/.aws` or Playwright's own auth files. They are live credentials:
   do not commit or share them. Set `ANYSSO_HOME` to move the directory.
-- **Untrusted project files.** A `./.anysso.json` that arrives with a cloned repository cannot turn
-  off TLS checks or open the login route to public hosts; a login route never leaves the target's
-  origin.
+- **Nothing in your projects.** AnySSO reads no file from the repository it is used in and writes
+  none there; a login route never leaves the target's origin, redirects included.
 - **For agents:** the bundled skill tells the agent to ask before granting consent, to only read on
   production unless asked otherwise, and never to echo secrets.
 

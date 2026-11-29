@@ -4,6 +4,7 @@ const { cookieMatchesUrl } = require('./pure');
 
 const MAX_BODY = 1024 * 1024;
 const TIMEOUT_MS = 30000;
+const DEADLINE_MS = 30000;
 
 function parseSetCookie(line, url) {
   const [pair, ...attrs] = line.split(';');
@@ -62,7 +63,7 @@ class CookieJar {
   }
 }
 
-function once(url, { method, headers, body, rejectUnauthorized, cap }) {
+function once(url, { method, headers, body, rejectUnauthorized, cap, deadlineMs }) {
   const u = new URL(url);
   const lib = u.protocol === 'https:' ? require('https') : http;
   return new Promise((resolve, reject) => {
@@ -76,12 +77,14 @@ function once(url, { method, headers, body, rejectUnauthorized, cap }) {
         if (size >= cap) { res.destroy(); finish(); }
       });
       let done = false;
-      const finish = () => { if (!done) { done = true; const raw = Buffer.concat(chunks); resolve({ status: res.statusCode, headers: res.headers, raw, body: raw.toString('utf8') }); } };
+      const finish = () => { if (!done) { done = true; clearTimeout(deadline); const raw = Buffer.concat(chunks); resolve({ status: res.statusCode, headers: res.headers, raw, body: raw.toString('utf8'), truncated: size >= cap }); } };
       res.on('end', finish);
       res.on('close', finish);
       res.on('error', (e) => { if (!done) reject(e); });
     });
-    req.on('timeout', () => req.destroy(new Error('request timed out: ' + u.host)));
+    const deadline = setTimeout(() => req.destroy(new Error(`no complete answer within ${Math.round(deadlineMs / 1000)}s`)), deadlineMs);
+    req.on('timeout', () => req.destroy(new Error('request timed out')));
+    req.on('close', () => clearTimeout(deadline));
     req.on('error', reject);
     if (body) req.write(body);
     req.end();
@@ -89,7 +92,7 @@ function once(url, { method, headers, body, rejectUnauthorized, cap }) {
 }
 
 /** Performs a request that follows redirects by hand, keeping cookies in the jar at every hop. */
-async function request(url, { jar = null, insecure = false, method = 'GET', headers = {}, body = null, maxRedirects = 10, raw = false } = {}) {
+async function request(url, { jar = null, insecure = false, method = 'GET', headers = {}, body = null, maxRedirects = 10, raw = false, stayOn = null, deadlineMs = DEADLINE_MS } = {}) {
   const firstHost = new URL(url).host;
   const trail = [];
   let setCookie = false;
@@ -99,15 +102,23 @@ async function request(url, { jar = null, insecure = false, method = 'GET', head
     const h = { 'user-agent': 'anysso', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers };
     const cookie = jar && jar.header(current);
     if (cookie) h.cookie = cookie;
-    const r = await once(current, { method, headers: h, body, rejectUnauthorized: !(insecure && new URL(current).host === firstHost), cap: raw ? Infinity : MAX_BODY });
+    let r;
+    try {
+      r = await once(current, { method, headers: h, body, rejectUnauthorized: !(insecure && new URL(current).host === firstHost), cap: raw ? Infinity : MAX_BODY, deadlineMs });
+    } catch (e) {
+      const { AnyssoError } = require('./contract');
+      throw new AnyssoError('error', 'network_error', `cannot reach ${new URL(current).host}: ${e.message || e.code || 'connection failed'}`);
+    }
     const sc = r.headers['set-cookie'];
     if (sc && sc.length) { setCookie = true; if (jar) jar.store(sc, current); }
     if (r.status >= 300 && r.status < 400 && r.headers.location && hop < maxRedirects) {
-      current = new URL(r.headers.location, current).href;
+      const next = new URL(r.headers.location, current);
+      if (stayOn && next.origin !== stayOn) return { status: r.status, url: current, body: r.body, raw: r.raw, headers: r.headers, trail, setCookie, truncated: r.truncated, offOrigin: true };
+      current = next.href;
       if (r.status === 303 || ((r.status === 301 || r.status === 302) && method !== 'GET' && method !== 'HEAD')) { method = 'GET'; body = null; }
       continue;
     }
-    return { status: r.status, url: current, body: r.body, raw: r.raw, headers: r.headers, trail, setCookie };
+    return { status: r.status, url: current, body: r.body, raw: r.raw, headers: r.headers, trail, setCookie, truncated: r.truncated, offOrigin: false };
   }
 }
 
@@ -120,9 +131,10 @@ function selectorIn(selector, body) {
     : new RegExp(`\\bclass\\s*=\\s*["'][^"']*(^|\\s|["'])${name}(\\s|["'])`).test(body);
 }
 
-function markerIn(text, selector, body) {
-  if (text) return text.test(body);
-  return selectorIn(selector, body) ? true : null;
+function markerIn(text, selector, body, truncated) {
+  const found = text ? text.test(body) : selectorIn(selector, body);
+  if (found) return true;
+  return text && !truncated ? false : null;
 }
 
 /** Turns an HTTP response into the evidence the login verdict reads. */
@@ -131,8 +143,8 @@ function evidenceOf(response, targetHost, markers) {
   return {
     url: response.url, targetHost, status: response.status,
     hasPassword: /<input\b[^>]*\btype\s*=\s*["']?password/i.test(body),
-    loggedIn: markerIn(markers.loggedInText, markers.selector, body),
-    loggedOut: markerIn(markers.loggedOutText, markers.loggedOutSelector, body),
+    loggedIn: markerIn(markers.loggedInText, markers.selector, body, response.truncated),
+    loggedOut: markerIn(markers.loggedOutText, markers.loggedOutSelector, body, response.truncated),
     anonymous: null,
     markerDeclared: !!(markers.selector || markers.loggedInText),
   };

@@ -33,7 +33,8 @@ AnySSO walks this ladder and stops at the first step that proves a signed-in ses
 5. **Login window.** A small `--app` popup of the installed Chrome or Edge where the user signs in,
    SSO and MFA included. On WSL it is the Windows host's browser (needs `networkingMode=mirrored`).
 
-Pass the URL of a page that **requires** sign-in (a dashboard), not a public home. In CI and unattended
+Pass the URL of a page that **requires** sign-in (a dashboard), not a public home. A URL without a
+scheme is read as `https://`. In CI and unattended
 runs pass `--no-window`. Always pass `--title` with what the window is for, in the user's language.
 
 ### How AnySSO proves a session
@@ -84,7 +85,11 @@ A failure has `ok: false`, `stage`, `reason`, `message`, `landed`, `trail` and `
 `route_refused_denylist`, `route_off_origin`, `unknown_user`, `config_not_found`, `config_invalid`,
 `invalid_argument`, `no_consent`, `no_browser_session`, `browser_session_rejected`, `verify_failed`,
 `window_closed_by_user`, `timeout`, `window_failed`, `needs_browser`, `needs_wsl_mirrored`,
-`missing_dependency`, `unexpected`.
+`missing_dependency`, `network_error`, `no_token`, `unexpected`.
+
+Every command answers `--json` with one line: `anysso.status/1`, `anysso.doctor/1`, `anysso.export/1`,
+`anysso.config/1`, `anysso.consent/1`, `anysso.logout/1`; a failure keeps the command's schema with
+`ok: false` and a `reason`. `doctor` exits 0 and reports each check's `ok`.
 
 | Exit | Stage | What to do |
 |------|-------|------------|
@@ -140,8 +145,8 @@ and receive its result. A globalSetup may start every profile in parallel.
 ## Site config
 
 AnySSO has no built-in knowledge of any system. A JSON config holds hosts, login routes and per-site
-options. Precedence (first that exists wins): `--config <file>` > `./.anysso.json` >
-`$ANYSSO_HOME/sites.json`.
+options. It never lives in the repository AnySSO is used in, and AnySSO writes nothing there either.
+Precedence: `--config <file>` > `$ANYSSO_CONFIG` > `$ANYSSO_HOME/sites.json`.
 
 ```json
 {
@@ -195,9 +200,7 @@ options. Precedence (first that exists wins): `--config <file>` > `./.anysso.jso
   `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, single-label names) unless the site sets
   `"testOnly": true`.
 - A host on the `denylist` is always refused.
-- The route must stay on the target's origin.
-- `./.anysso.json` may come with a cloned repository, so its `insecure` and `testOnly` apply only when
-  the file is passed with `--config` or `ANYSSO_TRUST_PROJECT_CONFIG=1` is set.
+- The route must stay on the target's origin, redirects included.
 - The config holds test-user **ids, never passwords or tokens**; a secret-bearing key is rejected.
 
 ## Adapting to a new system
@@ -228,7 +231,7 @@ node scripts/anysso.js config add --site '{"match":"*.acme.com","loggedIn":"#use
 | `ANYSSO_BROWSER` | Chrome, Edge or Chromium to use first for the login window |
 | `ANYSSO_PORT_WAIT_MS` | how long to wait for the login browser's debugging port (default 15000) |
 | `ANYSSO_PLAYWRIGHT_DIR` | extra directory to load Playwright from |
-| `ANYSSO_TRUST_PROJECT_CONFIG` | `1` honors `insecure` and `testOnly` from `./.anysso.json` |
+| `ANYSSO_CONFIG` | site config file, used when `--config` is not given |
 | `ANYSSO_DEBUG` | print the stack of unexpected errors |
 
 ## Rules
@@ -238,7 +241,9 @@ node scripts/anysso.js config add --site '{"match":"*.acme.com","loggedIn":"#use
 - **A session is the user's real identity.** On production, only read unless the user asks for a change.
 - **Never show secrets.** Do not print cookie values, headers or tokens. Pipe `export` into the command
   that uses it.
-- **Sign out** when the task is over on a shared machine: `anysso logout <url>` (`--all`, `--forget-window`).
+- **Sign out** when the task is over on a shared machine: `anysso logout <url>` removes every account of
+  that host; `--user` or `--account` removes one; `--all` removes every host; `--forget-window` also
+  clears the login window's profile.
 
 ## Other commands
 
