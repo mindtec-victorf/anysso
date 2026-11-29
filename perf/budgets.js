@@ -25,7 +25,7 @@ function cli(args) {
     p.on('close', (code) => resolve({ code, stdout, ms: Number(process.hrtime.bigint() - t0) / 1e6 }));
   });
 }
-async function best(args, runs = 3) {
+async function best(args, runs = 5) {
   let r = null;
   for (let i = 0; i < runs; i++) { const x = await cli(args); if (!r || x.ms < r.ms) r = x; }
   return r;
