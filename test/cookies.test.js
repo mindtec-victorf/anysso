@@ -1,5 +1,4 @@
 'use strict';
-// Builds fake Firefox and Chromium profiles under a temp HOME and reads them back.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -12,7 +11,6 @@ const { DatabaseSync } = require('node:sqlite');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-test-'));
 process.env.HOME = home;
-// os.homedir() reads USERPROFILE on Windows; Firefox profiles live under APPDATA there.
 process.env.USERPROFILE = home;
 process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
 const cookies = require('../skills/login/scripts/lib/cookies');
@@ -21,9 +19,8 @@ const P = require('../skills/login/scripts/lib/pure');
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
 function firefoxProfile() {
-  const dir = process.platform === 'win32'
-    ? path.join(process.env.APPDATA, 'Mozilla/Firefox/Profiles/abc.default')
-    : path.join(home, '.mozilla/firefox/abc.default');
+  const dirs = { win32: path.join(process.env.APPDATA, 'Mozilla/Firefox/Profiles/abc.default'), darwin: path.join(home, 'Library/Application Support/Firefox/Profiles/abc.default') };
+  const dir = dirs[process.platform] || path.join(home, '.mozilla/firefox/abc.default');
   fs.mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(path.join(dir, 'cookies.sqlite'));
   db.exec('CREATE TABLE moz_cookies (host TEXT, path TEXT, name TEXT, value TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)');

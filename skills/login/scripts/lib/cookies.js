@@ -1,16 +1,4 @@
 'use strict';
-/**
- * Reads the user's existing browser sessions (cookies only) for a set of sites.
- *
- * - Firefox family (Firefox, Zen, LibreWolf, Waterfox, Floorp): every OS, plus Windows profiles
- *   seen from WSL. Cookies are stored unencrypted in cookies.sqlite.
- * - Chromium family (Chrome, Chromium, Edge, Brave, Vivaldi): Linux (keyring or the built-in
- *   default key) and macOS (Keychain — the OS may show a permission prompt).
- * - Chromium on Windows is skipped (see README, "Browser session import").
- *
- * Databases are copied to a private temp dir first (the browser keeps them open/locked).
- * Cookie values never reach stdout/stderr here — callers get them in memory.
- */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -18,7 +6,7 @@ const cp = require('child_process');
 const P = require('./pure');
 
 let sqlite;
-/** node:sqlite (unflagged from Node 22.13) without its one-time ExperimentalWarning; null if absent. */
+/** Loads node:sqlite quietly. */
 function loadSqlite() {
   if (sqlite !== undefined) return sqlite;
   const emit = process.emitWarning;
@@ -30,14 +18,14 @@ function loadSqlite() {
 const openSqlite = (file) => new (loadSqlite().DatabaseSync)(file, { readOnly: true });
 const sqliteAvailable = () => !!loadSqlite();
 
-const isWsl = () => process.platform === 'linux' && /microsoft/i.test(os.release());
+const isWsl = () => !process.env.ANYSSO_TEST_NOT_WSL && process.platform === 'linux' && /microsoft/i.test(os.release());
 
 function children(dir) {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name)); }
   catch (_) { return []; }
 }
 
-/** Copy `file` (+ its -wal/-journal) to a private temp dir, run fn(copyPath), always clean up. */
+/** Runs fn on a private copy of a locked database file. */
 function withCopy(file, fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-'));
   try {
@@ -55,7 +43,6 @@ function lastUsed(file) {
   return Math.max(...['', '-wal'].map((s) => { try { return fs.statSync(file + s).mtimeMs; } catch (_) { return 0; } }));
 }
 
-// --- Firefox family ---
 const FIREFOX_VENDORS = ['Mozilla/Firefox', 'zen', 'LibreWolf', 'Waterfox', 'Floorp', 'librewolf', 'waterfox', 'floorp'];
 
 function firefoxProfiles() {
@@ -101,9 +88,7 @@ function readFirefox(src, sites) {
   });
 }
 
-// --- Chromium family (Linux / macOS) ---
 const CHROMIUM = [
-  // [display name, Linux config dir, macOS Application Support dir, Linux keyring app, macOS Keychain service]
   ['Chrome', 'google-chrome', 'Google/Chrome', 'chrome', 'Chrome Safe Storage'],
   ['Chromium', 'chromium', 'Chromium', 'chromium', 'Chromium Safe Storage'],
   ['Edge', 'microsoft-edge', 'Microsoft Edge', 'microsoft-edge', 'Microsoft Edge Safe Storage'],
@@ -140,7 +125,6 @@ function chromiumKeys(src) {
     const pw = run('security', ['find-generic-password', '-w', '-s', src.keychain]);
     keys = { v10: pw ? P.chromiumKey(pw, 1003) : null, v11: null };
   } else {
-    // shortcut: GNOME keyring via secret-tool only (KWallet not read); without it v11 cookies are skipped.
     const pw = run('secret-tool', ['lookup', 'application', src.keyringApp]);
     keys = { v10: P.chromiumKey('peanuts', 1), v11: pw ? P.chromiumKey(pw, 1) : null };
   }
@@ -175,15 +159,12 @@ function readChromium(src, sites) {
   });
 }
 
-/** Every readable browser profile on this machine, most recently used first. */
+/** Lists the readable browser profiles, most recently used first. */
 function listSources() {
   return [...firefoxProfiles(), ...chromiumProfiles()].sort((a, b) => lastUsed(b.db) - lastUsed(a.db));
 }
 
-/**
- * Cookies for `sites` from each browser profile that has any, most recently used first:
- * [{ browser, profile, cookies }]. Unreadable/locked profiles are skipped.
- */
+/** Reads the cookies of the given sites from each browser profile. */
 function readSessions(sites, { log = () => {} } = {}) {
   if (!sqliteAvailable()) { log('browser import needs Node >= 22.13 (node:sqlite) — skipped'); return []; }
   const set = new Set(sites);

@@ -1,8 +1,4 @@
 'use strict';
-// Regenerates docs/media/terminal.gif (agent.gif: see agent-demo.js).
-//   NODE_PATH=$(npm root -g) node docs/media/make/build.js
-// Needs Playwright + Chromium and ffmpeg (FFMPEG=/path/to/ffmpeg to override).
-// The terminal text is the real output of the real CLI against the fake Acme app (capture-output.js).
 const fs = require('fs'), os = require('os'), path = require('path');
 const { execFileSync } = require('child_process');
 const { chromium } = require('playwright');

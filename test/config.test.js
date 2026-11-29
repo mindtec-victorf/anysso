@@ -58,12 +58,13 @@ test('resolvePath honors precedence flag > project > ANYSSO_HOME', () => {
     fs.mkdirSync(path.join(home), { recursive: true });
     const homeCfg = write('sites.json', { sites: [] });
     fs.copyFileSync(homeCfg, path.join(home, 'sites.json'));
-    assert.equal(config.resolvePath(undefined, proj).origin, 'ANYSSO_HOME');
-    fs.writeFileSync(path.join(proj, '.anysso.json'), '{"sites":[]}');
-    assert.equal(config.resolvePath(undefined, proj).origin, 'project');
+    assert.equal(config.resolvePath(undefined, {}).origin, 'ANYSSO_HOME');
+    const envFile = write('env.json', { sites: [] });
+    assert.equal(config.resolvePath(undefined, { ANYSSO_CONFIG: envFile }).origin, 'ANYSSO_CONFIG');
     const flag = write('flag.json', { sites: [] });
-    assert.equal(config.resolvePath(flag, proj).origin, 'flag');
-    assert.throws(() => config.resolvePath(path.join(tmp, 'missing.json'), proj), /not found/);
+    assert.equal(config.resolvePath(flag, { ANYSSO_CONFIG: envFile }).origin, 'flag');
+    assert.throws(() => config.resolvePath(path.join(tmp, 'missing.json'), {}), /not found/);
+    assert.throws(() => config.resolvePath(undefined, { ANYSSO_CONFIG: path.join(tmp, 'missing.json') }), /not found/);
   } finally {
     if (prevHome === undefined) delete process.env.ANYSSO_HOME; else process.env.ANYSSO_HOME = prevHome;
     fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(proj, { recursive: true, force: true });
@@ -101,17 +102,6 @@ test('the route stays on the target origin', () => {
   assert.equal(ok.url, 'http://localhost:3000/dev-login?user=1001');
 });
 
-test('a project file cannot weaken security unless trusted', () => {
-  const site = { match: 'x', insecure: true, testOnly: true, loggedIn: '#me' };
-  const t = config.trustedSite(site, 'project', {});
-  assert.deepEqual(t.dropped, ['insecure', 'testOnly']);
-  assert.equal(t.site.insecure, undefined);
-  assert.equal(t.site.loggedIn, '#me');
-  assert.deepEqual(config.trustedSite(site, 'project', { ANYSSO_TRUST_PROJECT_CONFIG: '1' }).dropped, []);
-  assert.deepEqual(config.trustedSite(site, 'flag', {}).dropped, []);
-  assert.deepEqual(config.trustedSite(site, 'ANYSSO_HOME', {}).dropped, []);
-});
-
 test('login.start must be a non-empty string', () => {
   assert.match(config.load(write('start.json', { sites: [{ match: 'x', login: { start: 5 } }] })).problems.join(' '), /login\.start/);
   assert.deepEqual(config.load(write('start-ok.json', { sites: [{ match: 'x', login: { mode: 'window', start: '/portal' } }] })).problems, []);
@@ -138,7 +128,7 @@ test('config add: dry run writes nothing; --yes writes atomically, replaces an i
   assert.equal(fs.existsSync(file), false);
 
   assert.equal(run('--site', one, '--yes').status, 0);
-  if (process.platform !== 'win32') { // Windows has no POSIX modes
+  if (process.platform !== 'win32') {
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.equal(fs.statSync(h).mode & 0o777, 0o700);
   }
@@ -147,7 +137,7 @@ test('config add: dry run writes nothing; --yes writes atomically, replaces an i
   const sites = JSON.parse(fs.readFileSync(file, 'utf8')).sites;
   assert.equal(sites.length, 2);
   assert.equal(sites[0].verify, '/me');
-  assert.equal(sites[0].login, undefined); // replaced, not merged
+  assert.equal(sites[0].login, undefined);
 
   const bad = run('--site', JSON.stringify({ match: 'x', token: 'nope' }), '--yes');
   assert.equal(bad.status, 2);
@@ -157,4 +147,12 @@ test('config add: dry run writes nothing; --yes writes atomically, replaces an i
   const other = path.join(tmp, 'other.json');
   assert.equal(run('--site', one, '--file', other, '--yes').status, 0);
   assert.equal(fs.existsSync(other), true);
+});
+
+test('config: loggedIn object, loggedOut, probe, ttl and check are validated', () => {
+  assert.deepEqual(config.validate({ sites: [{ match: 'x', loggedIn: { text: 'Sign out' }, loggedOut: '#login', probe: 'http', ttl: 0, check: '/api/me' }] }).problems, []);
+  assert.equal(config.validate({ sites: [{ match: 'x', probe: 'fast' }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', ttl: -1 }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', loggedIn: { color: 'red' } }] }).problems.length, 1);
+  assert.equal(config.validate({ sites: [{ match: 'x', check: 'https://other.com/me' }] }).problems.length, 1);
 });
