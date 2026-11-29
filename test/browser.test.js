@@ -88,3 +88,29 @@ test('a probe without a session lands on the sign-in page', { skip: !havePw }, a
   assert.equal(p.verdict.state, 'login');
   assert.equal(p.landed, new URL(apps.cookieUrl).host + '/signin');
 });
+
+const { spawnSync } = require('child_process');
+const https = require('https');
+const haveOpenssl = spawnSync('openssl', ['version']).status === 0;
+test('insecure applies to the target host only in the browser', { skip: !havePw || !haveOpenssl }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anysso-tls-'));
+  const key = path.join(dir, 'k.pem'), cert = path.join(dir, 'c.pem');
+  spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost']);
+  const tls = { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+  const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv)));
+  const idp = await listen(https.createServer(tls, (req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<span id="me">idp</span>'); }));
+  const app = await listen(https.createServer(tls, (req, res) => {
+    if (req.url === '/go') { res.writeHead(302, { location: `https://localhost:${idp.address().port}/` }); return res.end(); }
+    res.writeHead(200, { 'content-type': 'text/html' }); res.end('<span id="me">app</span>');
+  }));
+  const idpPort = idp.address().port;
+  const s = new BrowserSession({ insecure: true });
+  const own = await s.probe(`https://localhost:${app.address().port}/app`, { markers: { ...none, selector: '#me' } });
+  const away = await s.probe(`https://localhost:${app.address().port}/go`, { markers: { ...none, selector: '#me' } });
+  await s.close();
+  app.close(); idp.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(own.verdict.state, 'logged');
+  assert.notEqual(away.landed, `localhost:${idpPort}/`);
+  assert.notEqual(away.verdict.state, 'logged');
+});

@@ -120,16 +120,16 @@ async function httpPage(run, cookies, anon) {
   return { verdict: judge(e, 'http'), jar, response: r };
 }
 
-async function checkPasses(run, check, session) {
+async function checkState(run, check, session) {
   const headers = check.auth === 'bearer' && check.header ? { authorization: check.header } : {};
   const jar = check.auth === 'cookie' || !check.header ? new (http().CookieJar)(session.state.cookies) : null;
   try {
     const withCreds = await http().request(check.url, { jar, headers, insecure: run.insecure, maxRedirects: 0 });
-    if (withCreds.status < 200 || withCreds.status >= 300) return false;
+    if (withCreds.status < 200 || withCreds.status >= 300) return 'invalid';
     const without = await http().request(check.url, { insecure: run.insecure, maxRedirects: 0 });
-    return judgeCheck({ withStatus: withCreds.status, withoutStatus: without.status });
+    return judgeCheck({ withStatus: withCreds.status, withoutStatus: without.status }) ? 'valid' : 'unknown';
   } catch (_) {
-    return false;
+    return 'unknown';
   }
 }
 
@@ -152,8 +152,9 @@ async function revalidate(run, saved) {
   const check = run.checkUrl ? { url: run.checkUrl, auth: saved.meta.check && saved.meta.check.header ? 'bearer' : 'cookie', header: saved.meta.check && saved.meta.check.header } : saved.meta.check;
   const viaHttp = run.probeMode !== 'browser';
   if (viaHttp && check) {
-    if (await checkPasses(run, check, saved)) return { ...saved, tokens: saved.meta.tokens || [], check: saved.meta.check, probe: 'http', landed: saved.meta.landed || null, trail: [], proof: 'check', anonymous: saved.meta.anonymous };
-    if (kind === 'storage') return null;
+    const state = await checkState(run, check, saved);
+    if (state === 'valid') return { ...saved, tokens: saved.meta.tokens || [], check: saved.meta.check, probe: 'http', landed: saved.meta.landed || null, trail: [], proof: 'check', anonymous: saved.meta.anonymous };
+    if (state === 'invalid') return null;
   }
   if (viaHttp && kind === 'cookie' && saved.meta.probe !== 'browser') {
     const anon = saved.meta.anonymous || await anonymous(run);
@@ -252,7 +253,7 @@ async function loginWindow(run) {
     }
     const w = await B.loginWindow(run.url, {
       selector: run.markers.selector, insecure: run.insecure, timeoutMs: Math.max(1000, timeoutMs - (Date.now() - t0)), log: noop,
-      size: run.opts.windowSize, afterLogin: run.site.afterLogin, start: run.site.login && run.site.login.start, title: run.opts.title, emit: run.emit,
+      size: run.opts.windowSize, afterLogin: run.site.afterLogin, start: run.site.login && run.site.login.start, title: run.opts.title || (run.user ? `Sign in as ${run.user} to ${run.host}` : undefined), emit: run.emit,
     });
     learnHosts(run, [...w.hosts].map((h) => 'https://' + h));
     (w.trail || []).forEach((t) => P.pushTrail(run.trail, t));
@@ -332,7 +333,7 @@ async function ladder(run) {
     const c = await routeLogin(run);
     if (c) { const r = await finish(run, c, 'route'); if (r) return r; }
   }
-  if (!run.opts.noBrowser) {
+  if (!run.opts.noBrowser && run.user === null) {
     const c = await browserCookies(run);
     if (c) { const r = await finish(run, c, 'browser'); if (r) return r; }
   }

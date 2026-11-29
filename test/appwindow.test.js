@@ -95,21 +95,3 @@ test('confirmVisible stops at once when the window was closed', async () => {
   assert.ok(Date.now() - t0 < 8000, 'took ' + (Date.now() - t0) + 'ms');
 });
 
-test('ignoreCertErrors lets the window open a self-signed https page (--insecure, loopback)', async () => {
-  const { execFileSync } = require('child_process');
-  const https = require('https');
-  const d = fs.mkdtempSync(path.join(home, 'tls-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(d, 'k.pem'), '-out', path.join(d, 'c.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
-  const srv = https.createServer({ key: fs.readFileSync(path.join(d, 'k.pem')), cert: fs.readFileSync(path.join(d, 'c.pem')) }, (q, r) => r.end('<title>ok</title>'));
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const b = await require('../skills/login/scripts/lib/runtime').playwright().chromium.launch();
-  try {
-    const ctx = await b.newContext();
-    const url = `https://127.0.0.1:${srv.address().port}/`;
-    await assert.rejects((await ctx.newPage()).goto(url), /CERT|SSL/);
-    await A.ignoreCertErrors(b);
-    const page = await ctx.newPage();
-    await page.goto(url);
-    assert.equal(await page.title(), 'ok');
-  } finally { await b.close(); srv.close(); }
-});

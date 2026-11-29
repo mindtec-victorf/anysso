@@ -118,29 +118,56 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
+const unique = () => `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+
+function tryCreate(file, token) {
+  const tmp = `${file}.${unique()}.tmp`;
+  fs.writeFileSync(tmp, token, { mode: 0o600 });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function readOrNull(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+
+function takeOverStale(file, seen) {
+  const parked = `${file}.${unique()}.stale`;
+  try { fs.renameSync(file, parked); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  const moved = readOrNull(parked);
+  if (moved !== seen) {
+    try { fs.linkSync(parked, file); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  fs.rmSync(parked, { force: true });
+}
+
 /** Runs fn while holding the lock of one session, so only one process builds or checks it at a time. */
 async function withLock(host, account, fn, { timeoutMs }) {
   const file = path.join(ensureDir(path.join(HOME(), 'locks')), `${safe(host)}_${safe(account)}.lock`);
+  const token = `${process.pid}:${unique()}`;
   const t0 = Date.now();
-  for (;;) {
-    try {
-      fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 });
-      break;
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      const pid = Number(fs.readFileSync(file, 'utf8')) || 0;
-      if (!pid || !alive(pid)) { fs.rmSync(file, { force: true }); continue; }
-      if (Date.now() - t0 > timeoutMs) {
-        const { AnyssoError } = require('./contract');
-        throw new AnyssoError('timeout', 'timeout', `another AnySSO process held the session of ${host} for ${Math.round(timeoutMs / 1000)}s`, { pid });
-      }
-      await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
+  while (!tryCreate(file, token)) {
+    const seen = readOrNull(file);
+    if (seen === null) continue;
+    const pid = Number(seen.split(':')[0]) || 0;
+    if (!pid || !alive(pid)) { takeOverStale(file, seen); continue; }
+    if (Date.now() - t0 > timeoutMs) {
+      const { AnyssoError } = require('./contract');
+      throw new AnyssoError('timeout', 'timeout', `another AnySSO process held the session of ${host} for ${Math.round(timeoutMs / 1000)}s`, { pid });
     }
+    await new Promise((r) => setTimeout(r, LOCK_POLL_MS));
   }
   try {
     return await fn();
   } finally {
-    fs.rmSync(file, { force: true });
+    if (readOrNull(file) === token) fs.rmSync(file, { force: true });
   }
 }
 

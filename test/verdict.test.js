@@ -22,6 +22,8 @@ const cases = [
   ['same as anonymous (SPA shell)', { url: `https://${T}/app`, anonymous: { url: `https://${T}/app`, status: 200 } }, 'http', 'inconclusive'],
   ['no proof over HTTP', { url: `https://${T}/app` }, 'http', 'inconclusive'],
   ['no proof in browser', { url: `https://${T}/app` }, 'browser', 'logged'],
+  ['5xx in browser', { url: `https://${T}/app`, status: 500 }, 'browser', 'inconclusive'],
+  ['declared marker unreadable over HTTP', { url: `https://${T}/app`, markerDeclared: true, anonymous: { url: `https://${T}/signin`, status: 200 } }, 'http', 'inconclusive'],
   ['non-2xx without signals over HTTP', { url: `https://${T}/app`, status: 500, anonymous: { url: `https://${T}/signin`, status: 200 } }, 'http', 'inconclusive'],
 ];
 for (const [name, e, mode, want] of cases) {

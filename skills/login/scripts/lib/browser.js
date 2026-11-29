@@ -115,6 +115,27 @@ async function captureSessionStorage(ctx, targetSite) {
   return out;
 }
 
+function fulfilledHeaders(headers) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers)) out[k] = Array.isArray(v) ? v.join('\n') : String(v);
+  return out;
+}
+
+/** Serves the target host's HTTPS requests through a client that accepts its certificate, leaving every other host strict. */
+async function scopeInsecure(ctx, targetHost) {
+  await ctx.route((u) => u.protocol === 'https:' && u.host === targetHost, async (route) => {
+    const req = route.request();
+    try {
+      const headers = Object.fromEntries(Object.entries(await req.allHeaders()).filter(([k]) => !k.startsWith(':')));
+      headers['accept-encoding'] = 'identity';
+      const r = await request(req.url(), { insecure: true, method: req.method(), headers, body: req.postDataBuffer(), maxRedirects: 0, raw: true });
+      await route.fulfill({ status: r.status, headers: fulfilledHeaders(r.headers), body: r.raw });
+    } catch (_) {
+      await route.abort('failed').catch(() => null);
+    }
+  });
+}
+
 function inflightCounter(ctx) {
   const c = { n: 0, last: Date.now() };
   const up = () => { c.n++; c.last = Date.now(); };
@@ -155,9 +176,10 @@ class BrowserSession {
     const targetHost = new URL(url).host;
     const targetSite = P.siteOf(new URL(url).hostname);
     const ss = state ? { cookies: state.cookies || [], origins: state.origins || [] } : undefined;
-    const ctx = await this.browser.newContext({ storageState: ss, ignoreHTTPSErrors: this.insecure });
+    const ctx = await this.browser.newContext({ storageState: ss });
     try {
-      await ctx.route('**/*', (route) => (BLOCKED.has(route.request().resourceType()) ? route.abort() : route.continue()));
+      if (this.insecure) await scopeInsecure(ctx, targetHost);
+      await ctx.route('**/*', (route) => (BLOCKED.has(route.request().resourceType()) ? route.abort() : route.fallback()));
       if (cookies && cookies.length) await ctx.addCookies(cookies);
       if (sessionStorage && Object.keys(sessionStorage).length) await ctx.addInitScript({ content: initScriptSource(sessionStorage) });
       const hosts = new Set(), tokens = [], trail = [];
@@ -235,7 +257,11 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   let last = null;
   let win = null;
   try {
-    win = await openAppWindow(startUrl, { box: popupBox(size), title: tag, emit, insecure });
+    win = await openAppWindow(startUrl, { box: popupBox(size), title: tag, emit });
+    if (insecure) {
+      await scopeInsecure(win.ctx, targetHost);
+      await win.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => null);
+    }
     let closed = false;
     win.browser.on('disconnected', () => { closed = true; });
     trackHosts(win.ctx, hosts, trail);

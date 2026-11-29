@@ -62,7 +62,7 @@ class CookieJar {
   }
 }
 
-function once(url, { method, headers, body, rejectUnauthorized }) {
+function once(url, { method, headers, body, rejectUnauthorized, cap }) {
   const u = new URL(url);
   const lib = u.protocol === 'https:' ? require('https') : http;
   return new Promise((resolve, reject) => {
@@ -70,13 +70,13 @@ function once(url, { method, headers, body, rejectUnauthorized }) {
       const chunks = [];
       let size = 0;
       res.on('data', (d) => {
-        if (size >= MAX_BODY) return;
-        chunks.push(d.subarray(0, MAX_BODY - size));
-        size += Math.min(d.length, MAX_BODY - size);
-        if (size >= MAX_BODY) { res.destroy(); finish(); }
+        if (size >= cap) return;
+        chunks.push(d.subarray(0, cap - size));
+        size += Math.min(d.length, cap - size);
+        if (size >= cap) { res.destroy(); finish(); }
       });
       let done = false;
-      const finish = () => { if (!done) { done = true; resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }); } };
+      const finish = () => { if (!done) { done = true; const raw = Buffer.concat(chunks); resolve({ status: res.statusCode, headers: res.headers, raw, body: raw.toString('utf8') }); } };
       res.on('end', finish);
       res.on('close', finish);
       res.on('error', (e) => { if (!done) reject(e); });
@@ -89,7 +89,7 @@ function once(url, { method, headers, body, rejectUnauthorized }) {
 }
 
 /** Performs a request that follows redirects by hand, keeping cookies in the jar at every hop. */
-async function request(url, { jar = null, insecure = false, method = 'GET', headers = {}, body = null, maxRedirects = 10 } = {}) {
+async function request(url, { jar = null, insecure = false, method = 'GET', headers = {}, body = null, maxRedirects = 10, raw = false } = {}) {
   const firstHost = new URL(url).host;
   const trail = [];
   let setCookie = false;
@@ -99,7 +99,7 @@ async function request(url, { jar = null, insecure = false, method = 'GET', head
     const h = { 'user-agent': 'anysso', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers };
     const cookie = jar && jar.header(current);
     if (cookie) h.cookie = cookie;
-    const r = await once(current, { method, headers: h, body, rejectUnauthorized: !(insecure && new URL(current).host === firstHost) });
+    const r = await once(current, { method, headers: h, body, rejectUnauthorized: !(insecure && new URL(current).host === firstHost), cap: raw ? Infinity : MAX_BODY });
     const sc = r.headers['set-cookie'];
     if (sc && sc.length) { setCookie = true; if (jar) jar.store(sc, current); }
     if (r.status >= 300 && r.status < 400 && r.headers.location && hop < maxRedirects) {
@@ -107,7 +107,7 @@ async function request(url, { jar = null, insecure = false, method = 'GET', head
       if (r.status === 303 || ((r.status === 301 || r.status === 302) && method !== 'GET' && method !== 'HEAD')) { method = 'GET'; body = null; }
       continue;
     }
-    return { status: r.status, url: current, body: r.body, headers: r.headers, trail, setCookie };
+    return { status: r.status, url: current, body: r.body, raw: r.raw, headers: r.headers, trail, setCookie };
   }
 }
 
@@ -122,8 +122,7 @@ function selectorIn(selector, body) {
 
 function markerIn(text, selector, body) {
   if (text) return text.test(body);
-  if (selector) return selectorIn(selector, body);
-  return null;
+  return selectorIn(selector, body) ? true : null;
 }
 
 /** Turns an HTTP response into the evidence the login verdict reads. */
@@ -135,6 +134,7 @@ function evidenceOf(response, targetHost, markers) {
     loggedIn: markerIn(markers.loggedInText, markers.selector, body),
     loggedOut: markerIn(markers.loggedOutText, markers.loggedOutSelector, body),
     anonymous: null,
+    markerDeclared: !!(markers.selector || markers.loggedInText),
   };
 }
 

@@ -73,7 +73,10 @@ test('evidenceOf finds password fields and simple markers', () => {
   assert.equal(e.loggedIn, true);
   assert.equal(e.hasPassword, false);
   assert.equal(e.targetHost, 'localhost:1');
-  assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', { ...none, selector: '#me' }).loggedIn, false);
+  assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', { ...none, selector: '#me' }).loggedIn, null);
+  assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', { ...none, selector: '#me' }).markerDeclared, true);
+  assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', { ...none, loggedInText: /Sign out/ }).loggedIn, false);
+  assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', none).markerDeclared, false);
   assert.equal(evidenceOf(page('<nav class="top user-menu">'), 'localhost:1', { ...none, selector: '.user-menu' }).loggedIn, true);
   assert.equal(evidenceOf(page('<p>x</p>'), 'localhost:1', { ...none, selector: 'nav > a' }).loggedIn, null);
   assert.equal(evidenceOf(page('<input type=password>'), 'localhost:1', none).hasPassword, true);

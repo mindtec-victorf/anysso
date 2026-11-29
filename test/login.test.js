@@ -108,6 +108,34 @@ test('marker catches error page', { skip: !havePw }, async () => {
   await admin(apps.cookieUrl, 'reset');
 });
 
+for (const [name, extra] of [['complex selector', { loggedIn: 'nav #me' }], ['configured check', { check: '/api/me' }]]) {
+  test(`${name} catches an error page on the same URL`, { skip: !havePw }, async () => {
+    freshHome(); await admin(apps.cookieUrl, 'reset');
+    const cfg = cfgFor(apps.cookieUrl, { ttl: 0, ...extra });
+    await login(at(apps.cookieUrl), { user: 'admin', configFile: cfg, noWindow: true });
+    await admin(apps.cookieUrl, 'revoke');
+    await admin(apps.cookieUrl, 'expired?mode=error');
+    const r = await login(at(apps.cookieUrl), { user: 'admin', configFile: cfg, noWindow: true });
+    assert.equal(r.method, 'route');
+    assert.equal(await cookieUser(apps.cookieUrl, r), 'alice');
+    await admin(apps.cookieUrl, 'reset');
+  });
+}
+
+test('an id marker does not block a JavaScript login route', { skip: !havePw }, async () => {
+  freshHome(); await admin(apps.spaUrl, 'reset');
+  const r = await login(at(apps.spaUrl), { user: 'admin', configFile: cfgFor(apps.spaUrl, { loggedIn: '#role' }), noWindow: true });
+  assert.equal(r.kind, 'storage');
+  assert.equal(r.method, 'route');
+});
+
+test('a test user never falls back to the browser session', { skip: !havePw }, async () => {
+  freshHome(); await admin(apps.cookieUrl, 'reset');
+  const events = [];
+  await login(at(apps.cookieUrl), { user: 'ghost', configFile: cfgFor(apps.cookieUrl), noWindow: true, emit: (stage, ok, data) => events.push({ stage, ...data }) }).catch(() => null);
+  assert.equal(events.filter((e) => e.name === 'browser_cookies').length, 0);
+});
+
 test('a login proven only by the anonymous difference suggests loggedIn', { skip: !havePw }, async () => {
   freshHome(); await admin(apps.cookieUrl, 'reset');
   const r = await login(at(apps.cookieUrl), { user: 'admin', configFile: cfgFor(apps.cookieUrl), noWindow: true });

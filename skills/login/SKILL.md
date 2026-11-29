@@ -23,7 +23,8 @@ node scripts/anysso.js login https://app.acme.com/dashboard --json
 AnySSO walks this ladder and stops at the first step that proves a signed-in session:
 
 1. **Cache.** A session validated less than `ttl` seconds ago (default 300) is returned at once,
-   with no network.
+   with no network. A session revoked on the server inside that window is still returned: after a
+   401, call `login` again with `--fresh`.
 2. **Saved session.** Revalidated over HTTP when HTTP can prove it; otherwise in a headless browser.
 3. **Login route** from the site config (`login.route`), for test users. Over HTTP when the route's
    response sets the session cookie; in the browser when the route runs in JavaScript.
@@ -173,7 +174,7 @@ options. Precedence (first that exists wins): `--config <file>` > `./.anysso.jso
 | `login.mode` | `route` (default) or `window` (always use the login window) |
 | `login.start` | where the login window opens instead of the target, e.g. an SSO portal; same site; `{origin}` allowed |
 | `users` | alias to **test-user id**; pick with `--user <alias>` |
-| `loggedIn` | CSS selector, or `{ "selector", "text" }`, present only when signed in; `text` works over HTTP too |
+| `loggedIn` | CSS selector, or `{ "selector", "text" }`, present only when signed in. Over HTTP, `text` and a plain `#id` or `.class` are read; any other selector is checked in the browser |
 | `loggedOut` | same format: a marker that proves the session ended |
 | `check` | path on the target's origin whose 2xx proves the session (an API like `/api/me`) |
 | `ttl` | seconds a validation is reused without network; `0` always revalidates |

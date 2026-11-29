@@ -95,4 +95,15 @@ test('stale lock is taken over', async () => {
   assert.ok(Date.now() - t0 < 200);
 });
 
+test('eight processes share one lock without overlap or crash', async () => {
+  const { spawn } = require('child_process');
+  const inside = fs.mkdtempSync(path.join(home, 'inside-'));
+  const code = `const s=require(${JSON.stringify(path.join(__dirname, '../skills/login/scripts/lib/store'))});const fs=require('fs');const d=${JSON.stringify(inside)};
+(async()=>{for(let i=0;i<60;i++){await s.withLock('race:1','x',async()=>{if(fs.readdirSync(d).length)process.exit(9);fs.writeFileSync(d+'/'+process.pid,'');await new Promise(r=>setImmediate(r));fs.rmSync(d+'/'+process.pid);},{timeoutMs:60000});}})().then(()=>process.exit(0),()=>process.exit(1));`;
+  const codes = await Promise.all(Array.from({ length: 8 }, () => new Promise((resolve) => {
+    spawn(process.execPath, ['-e', code], { env: { ...process.env, ANYSSO_HOME: home }, stdio: 'ignore' }).on('close', resolve);
+  })));
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0, 0, 0]);
+});
+
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
