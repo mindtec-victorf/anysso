@@ -13,7 +13,8 @@ function judge(e, mode) {
   if (hostOf(e.url) !== e.targetHost) return { state: 'elsewhere', proof: null };
   if (signedOut(e.status) || isLoginUrl(e.url) || e.hasPassword || e.loggedOut === true || e.loggedIn === false) return { state: 'login', proof: null };
   if (e.loggedIn === true) return { state: 'logged', proof: 'marker' };
-  if (e.anonymous && ok2xx(e.status)) {
+  if (!ok2xx(e.status) || e.markerDeclared) return { state: 'inconclusive', proof: null };
+  if (e.anonymous) {
     const a = e.anonymous;
     if (signedOut(a.status) || hostOf(a.url) !== e.targetHost || isLoginUrl(a.url)) return { state: 'logged', proof: 'anonymous_differs' };
   }

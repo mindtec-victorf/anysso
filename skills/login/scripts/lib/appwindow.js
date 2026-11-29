@@ -145,11 +145,6 @@ function killAll() {
   live.clear();
 }
 
-/** Accepts invalid certificates in the login window. */
-async function ignoreCertErrors(browser) {
-  await (await browser.newBrowserCDPSession()).send('Security.setIgnoreCertificateErrors', { ignore: true });
-}
-
 async function spawnAndConnect(c, url, box, started) {
   await closeOrphan(c);
   if (!c.windows) fs.mkdirSync(c.profile, { recursive: true, mode: 0o700 });
@@ -215,7 +210,7 @@ async function confirmVisible(c, page, title) {
 }
 
 /** Opens the URL in the first installed browser that works, as a titled popup. */
-async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored, insecure }) {
+async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored }) {
   const isW = wsl === undefined ? isWsl() : wsl;
   let list = candidates || listCandidates();
   if (isW && list.some((c) => c.windows) && !(mirrored === undefined ? wslMirroredNow() : mirrored)) {
@@ -240,13 +235,11 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored,
     const started = {};
     try {
       browser = await spawnAndConnect(c, url, box, started);
-      if (insecure) await ignoreCertErrors(browser);
       emit('browser_found', true, { name: c.name, exe: c.exe });
       const ctx = browser.contexts()[0];
       for (let i = 0; i < 20 && !ctx.pages().length; i++) await sleep(CDP_POLL_MS);
       const page = ctx.pages().find((p) => /^https?:/.test(p.url())) || ctx.pages()[0];
       if (!page) throw new Error('no window');
-      if (insecure) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
       await ctx.addInitScript(keepTitle, title);
       for (const p of ctx.pages()) await p.evaluate(keepTitle, title).catch(() => {});
       const { windowId, bounds } = await bringToFront(ctx, page, box);
@@ -266,4 +259,4 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored,
   throw new AnyssoError('window_failed', 'window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
 }
 
-module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, ignoreCertErrors, killAll };
+module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, killAll };
