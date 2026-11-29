@@ -228,9 +228,13 @@ async function loginSteps(u, o, ev) {
   }
   const timeoutMs = timeoutOf(o.timeout, site) * 1000;
   const hasStart = !!(site.login && site.login.start);
-  const { acquireLock } = require('./lib/appwindow');
+  const { acquireLock, killAll } = require('./lib/appwindow');
   const t0 = Date.now();
   let lock = acquireLock(host);
+  // Killed while the window step runs (an agent stopping a background run): no window or lock may outlive us.
+  const onSignal = (sig) => { killAll(); if (lock.release) lock.release(); process.exit(128 + (sig === 'SIGINT' ? 2 : 15)); };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
   let w;
   try {
     if (lock.busy) { // one login window at a time: wait for the other, then retry its session first
@@ -257,6 +261,8 @@ async function loginSteps(u, o, ev) {
     throw e;
   } finally {
     if (lock.release) lock.release();
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
   }
   learn(w.hosts);
   const c = await done(w.state, 'login window', w.tokens, w, 'window');

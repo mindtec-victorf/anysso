@@ -248,3 +248,23 @@ test('doctor names the browser of the login window', async () => {
   const r = await runWith({ ...env, HOME: home, USERPROFILE: home }, 'doctor');
   assert.match(r.stdout, /^(ok  |MISS) login window: /m);
 });
+
+test('SIGTERM during the window step releases the lock and stops the browser', { skip: !havePw || process.platform === 'win32' }, async () => {
+  const pwDir = path.dirname(require.resolve('playwright', { paths: [require('child_process').execSync('npm root -g').toString().trim()] }));
+  const e = { ...env, PATH: path.dirname(process.execPath), ANYSSO_BROWSER: path.join(__dirname, 'fixtures', 'fake-browser.js'),
+    FAKE_BROWSER_MODE: 'hang', ANYSSO_PORT_WAIT_MS: '30000', ANYSSO_TEST_NOT_WSL: '1', ANYSSO_PLAYWRIGHT_DIR: pwDir };
+  const lock = path.join(home, 'locks', 'window.lock');
+  const pidFile = path.join(home, 'profile-custom', 'fake.pid');
+  fs.rmSync(pidFile, { force: true });
+  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--fresh', '--no-browser', '--timeout', '60'], { env: e, stdio: 'ignore' });
+  for (let i = 0; i < 200 && !(fs.existsSync(lock) && fs.existsSync(pidFile)); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(fs.existsSync(pidFile), 'fake browser never started');
+  const fakePid = Number(fs.readFileSync(pidFile, 'utf8'));
+  p.kill('SIGTERM');
+  const code = await new Promise((r) => p.on('exit', (c, sig) => r(c ?? sig)));
+  assert.equal(code, 143);
+  assert.equal(fs.existsSync(lock), false, 'lock left behind');
+  let alive = true;
+  for (let i = 0; i < 30 && alive; i++) { try { process.kill(fakePid, 0); await new Promise((r) => setTimeout(r, 100)); } catch (_) { alive = false; } }
+  assert.equal(alive, false, 'browser left running');
+});
