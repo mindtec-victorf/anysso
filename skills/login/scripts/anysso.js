@@ -134,7 +134,7 @@ async function loginSteps(u, o, ev) {
   const insecure = !!o.insecure || !!site.insecure || P.isLoopback(u.hostname);
   const selector = o['logged-in'] || site.loggedIn;
   const sites = new Set([P.siteOf(u.hostname), ...(o.site || []).map(P.siteOf), ...(site.cookieSites || []).map(P.siteOf)]);
-  const prevTokens = (!o.fresh && store.loadSession(host, o.account) || {}).tokens || [];
+  const prevTokens = ((!o.fresh && store.loadSession(host, o.account)) || { meta: {} }).meta.tokens || [];
   const verifyRaw = o.verify || site.verify;
   const verifyUrl = verifyRaw ? P.resolveVerify(verifyRaw, url) : null;
   if (verifyRaw && !verifyUrl) throw usage(`verify ${verifyRaw} must resolve to the target origin (${u.origin})`);
@@ -166,8 +166,7 @@ async function loginSteps(u, o, ev) {
     // Keep tokens captured earlier; a plain revisit may send none, and an old bearer beats none.
     const all = [...prevTokens, ...(tokens || [])];
     const merged = all.filter((t, i) => all.lastIndexOf(t) === i); // dedup, keep freshest position
-    if (merged.length) saved.tokens = merged;
-    const file = store.saveSession(host, o.account, saved);
+    const file = store.saveSession(host, o.account, { state: saved, sessionStorage: {}, meta: { host, origin: u.origin, user: o.user || null, method: name, kind: 'cookie', probe: 'browser', validatedAt: new Date().toISOString(), expiresAt: store.expiresAtOf(saved.cookies), anonymous: null, check: null, tokens: merged } }).state;
     emit('saved', true, { file, verified: !!verifyUrl });
     log(`logged in to ${host} via ${source}` + (tokens && tokens.length ? ` (+${tokens.length} bearer token${tokens.length > 1 ? 's' : ''})` : ''));
     report();
@@ -177,7 +176,7 @@ async function loginSteps(u, o, ev) {
   const learn = (hosts) => hosts.forEach((h) => sites.add(P.siteOf(h)));
 
   // 1. saved session (or, without one, a cookie-less visit that reveals the identity provider)
-  const saved = o.fresh ? null : store.loadSession(host, o.account);
+  const saved = o.fresh ? null : (store.loadSession(host, o.account) || {}).state || null;
   const first = await B.probe(url, { state: saved, selector, insecure });
   learn(first.hosts);
   if (first.status === 'logged') {
@@ -245,7 +244,7 @@ async function loginSteps(u, o, ev) {
         if (Date.now() - t0 > timeoutMs) throw new AnyssoError('timeout', 'timeout', `another login window stayed open for ${Math.round(timeoutMs / 1000)}s`, { busy: lock.busy });
         await new Promise((r) => setTimeout(r, BUSY_POLL_MS));
       }
-      const again = store.loadSession(host, o.account);
+      const again = (store.loadSession(host, o.account) || {}).state || null;
       if (again) {
         const p = await B.probe(url, { state: again, selector, insecure });
         if (p.status === 'logged') { const c = await done(p.state, 'saved session', p.tokens, p, 'saved'); if (c !== null) return c; }
@@ -278,14 +277,15 @@ async function loginSteps(u, o, ev) {
 
 // --- export / status / logout / consent / doctor ---
 function exportSession(u, o) {
-  const state = store.loadSession(u.host, o.account);
+  const loaded = store.loadSession(u.host, o.account);
+  const state = loaded && { ...loaded.state, tokens: loaded.meta.tokens || [] };
   if (!state) { log(`no saved session for ${u.host} — run: anysso login ${u.href}`); return 1; }
   const f = o.format || 'header';
   let out;
   if (f === 'header') out = P.cookieHeader(state.cookies, u.href);
   else if (f === 'netscape') out = P.netscapeJar(state.cookies).trimEnd();
   else if (f === 'json') out = JSON.stringify(state.cookies.filter((c) => P.cookieMatchesUrl(c, u.href)), null, 2);
-  else if (f === 'state') out = store.sessionFile(u.host, o.account);
+  else if (f === 'state') out = loaded.files.state;
   else if (f === 'token') {
     out = P.findToken(state, u.href);
     if (!out) { log(`no bearer token found in the session for ${u.origin} (cookie-based login? use --format header)`); return 1; }
@@ -299,10 +299,8 @@ function status() {
   const rows = store.listSessions();
   if (!rows.length) { log('no saved sessions'); return 0; }
   for (const s of rows) {
-    const exps = s.state.cookies.map((c) => c.expires).filter((e) => e > 0);
-    const soonest = exps.length ? Math.min(...exps) : null;
-    const exp = soonest === null ? 'session cookies' : soonest < now ? 'EXPIRED cookies' : 'until ' + new Date(soonest * 1000).toISOString().slice(0, 16).replace('T', ' ');
-    process.stdout.write(`${s.host}\t${s.account}\t${s.state.cookies.length} cookies\tsaved ${s.savedAt.toISOString().slice(0, 16).replace('T', ' ')}\t${exp}\n`);
+    const exp = s.meta.expiresAt === null ? 'session cookies' : Date.parse(s.meta.expiresAt) / 1000 < now ? 'EXPIRED cookies' : 'until ' + s.meta.expiresAt.slice(0, 16).replace('T', ' ');
+    process.stdout.write(`${s.host}\t${s.account}\t${s.cookies} cookies\tsaved ${s.meta.validatedAt.slice(0, 16).replace('T', ' ')}\t${exp}\n`);
   }
   return 0;
 }

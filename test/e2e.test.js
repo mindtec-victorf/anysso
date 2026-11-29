@@ -97,14 +97,20 @@ test('not logged in + --no-window fails with exit 1', { skip: !havePw }, async (
   assert.match(r.stderr, /not logged in/);
 });
 
-test('a saved session is validated and reused; export works', { skip: !havePw }, async () => {
+function seedSession() {
   const host = new URL(base).host;
-  const dir = path.join(home, 'sessions', host.replace(/[^A-Za-z0-9._-]/g, '_'));
+  const dir = path.join(home, 'sessions', host.replace(/[^A-Za-z0-9._-]/g, '_'), 'default');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'default.json'), JSON.stringify({
-    cookies: [{ name: 'sid', value: 'good', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }],
-    origins: [],
-  }));
+  const cookies = [{ name: 'sid', value: 'good', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }];
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ cookies, origins: [] }));
+  fs.writeFileSync(path.join(dir, 'cookies.json'), JSON.stringify(cookies));
+  fs.writeFileSync(path.join(dir, 'session-storage.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'init.js'), '');
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ host, origin: base, user: null, method: 'saved', kind: 'cookie', probe: 'browser', validatedAt: new Date().toISOString(), expiresAt: null, anonymous: null, check: null, tokens: [] }));
+}
+
+test('a saved session is validated and reused; export works', { skip: !havePw }, async () => {
+  seedSession();
   const r = await run('login', base + '/app/home', '--no-window', '--no-browser', '--json');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).source, 'saved session');
@@ -218,12 +224,7 @@ test('--events: no session + --no-window emits run, strategy, not_logged_in and 
 });
 
 test('--events: a valid saved session emits strategy saved and saved', { skip: !havePw }, async () => {
-  const host = new URL(base).host;
-  const dir = path.join(home, 'sessions', host.replace(/[^A-Za-z0-9._-]/g, '_'));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'default.json'), JSON.stringify({
-    cookies: [{ name: 'sid', value: 'good', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' }], origins: [],
-  }));
+  seedSession();
   const r = await run('login', base + '/app/home', '--no-window', '--no-browser', '--events', '--json');
   assert.equal(r.status, 0, r.stderr);
   const ls = lines(r.stdout);
