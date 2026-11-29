@@ -144,6 +144,23 @@ A JSON file defines login routes, test-user ids and per-site options. Minimal ex
 her session apart from bob's. The full format, the proof rules, the result schema and the route security
 rules are in [SKILL.md](skills/login/SKILL.md).
 
+## Performance
+
+Wall time of one `anysso` process, Node boot included, against local demo apps answering in 20 ms
+(WSL2, 20 CPUs):
+
+| Case | Time |
+|------|------|
+| Session validated within `ttl` | ~40 ms |
+| Revalidate a cookie session over HTTP | ~80 ms |
+| Revalidate a single-page app session through its learned API call | ~110 ms |
+| Sign in a test user through an HTTP login route | ~180 ms |
+| Sign in a test user through a JavaScript login route (one headless Chromium) | ~1.2 s |
+| 8 concurrent calls for the same account | ~380 ms in total, one sign-in |
+| `status`, `export` | ~35 ms |
+
+`perf/budgets.js` holds these budgets and runs with `npm test`.
+
 ## Supported platforms
 
 Tested on Windows and on Linux under WSL2. Linux and macOS are expected to work for the
