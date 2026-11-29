@@ -1,124 +1,215 @@
 'use strict';
-/**
- * Browser side: resolve Playwright, probe whether a session is logged in (headless), and run the
- * small login window when no session works.
- */
 const P = require('./pure');
 const { playwright } = require('./runtime');
-const { judge } = require('./verdict');
-
+const { judge, judgeCheck } = require('./verdict');
+const { request } = require('./http');
+const { initScriptSource, SEED_KEY } = require('./store');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const POLL_MS = 1000; // one page snapshot per second: fast enough to feel instant, cheap on CPU
-const PROBE_POLLS = 12; // client-side SSO redirects usually settle within ~12 s
-const NAV_TIMEOUT_MS = 30000; // a slow identity provider can take this long to answer
-const IDLE_TIMEOUT_MS = 5000; // best-effort wait for network idle after navigation
-const LOGGED_POLLS = 2; // consecutive polls on the same logged-in page before it counts as signed in
-const STUCK_POLLS = 3; // consecutive polls on the same off-target page before AnySSO reopens
-const MAX_REOPENS = 2; // reopening twice covers a redirect chain; more would fight the user
+const POLL_MS = 1000;
+const NAV_TIMEOUT_MS = 30000;
+const PROBE_BUDGET_MS = 12000;
+const QUIET_MS = 500;
+const QUIET_CAP_MS = 5000;
+const STABLE_MS = 300;
+const LOGGED_POLLS = 2;
+const STUCK_POLLS = 3;
+const MAX_REOPENS = 2;
+const BLOCKED = new Set(['image', 'font', 'media']);
+const NO_MARKERS = { selector: null, loggedInText: null, loggedOutText: null, loggedOutSelector: null };
 
-// HTTP status of each page's latest main-document response (401/403 = not signed in).
 const docStatus = new WeakMap();
+
+/** Records the HTTP status of each page's latest main document. */
 function trackStatus(page) {
   page.on('response', (r) => {
-    try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) docStatus.set(page, r.status()); } catch (_) { /* page closing */ }
+    try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) docStatus.set(page, r.status()); } catch (_) { return; }
   });
 }
 
-async function snapshot(page, targetHost, selector) {
+/** Observes one page and judges whether it shows a signed-in session. */
+async function snapshot(page, targetHost, markers = NO_MARKERS) {
   const url = page.url();
-  let hasPassword = false;
-  let selectorFound = null;
+  let hasPassword = false, loggedIn = null, loggedOut = null;
   try {
-    hasPassword = await page.evaluate(() => [...document.querySelectorAll('input[type=password]')]
-      .some((e) => e.getClientRects().length > 0));
-    if (selector) selectorFound = (await page.$(selector)) !== null;
-  } catch (_) { /* page navigating: classify by URL only */ }
-  return { url, state: judge({ url, targetHost, status: docStatus.get(page) || 200, hasPassword, loggedIn: selectorFound, loggedOut: null, anonymous: null }, 'browser').state };
+    hasPassword = await page.evaluate(() => [...document.querySelectorAll('input[type=password]')].some((e) => e.getClientRects().length > 0));
+    const html = markers.loggedInText || markers.loggedOutText ? await page.content() : '';
+    if (markers.loggedInText) loggedIn = markers.loggedInText.test(html);
+    else if (markers.selector) loggedIn = (await page.$(markers.selector)) !== null;
+    if (markers.loggedOutText) loggedOut = markers.loggedOutText.test(html);
+    else if (markers.loggedOutSelector) loggedOut = (await page.$(markers.loggedOutSelector)) !== null;
+  } catch (_) {
+    hasPassword = false;
+  }
+  const verdict = judge({ url, targetHost, status: docStatus.get(page) || 200, hasPassword, loggedIn, loggedOut, anonymous: null }, 'browser');
+  return { url, state: verdict.state, verdict };
 }
 
-/** Hosts a context's pages navigate through (main frames) — reveals the identity provider. */
+/** Collects the hosts and the trail a context's pages navigate through. */
 function trackHosts(ctx, hosts, trail) {
   const watch = (page) => page.on('framenavigated', (f) => {
-    if (f === page.mainFrame()) {
-      try { const h = new URL(f.url()).hostname; if (h) hosts.add(h); } catch (_) { /* about: */ }
-      if (trail) P.addTrail(trail, f.url());
-    }
+    if (f !== page.mainFrame()) return;
+    try { const h = new URL(f.url()).hostname; if (h) hosts.add(h); } catch (_) { return; }
+    if (trail) P.addTrail(trail, f.url());
   });
   ctx.pages().forEach(watch);
   ctx.on('page', watch);
 }
 
-/**
- * Collect bearer tokens the app sends during the flow (the `Authorization` header on XHR/fetch to
- * the target site and its identity provider) into `tokens`, newest last, deduped. This is the token
- * an agent would put in `curl` — it is the user's own session, captured as it flows.
- */
+/** Collects the bearer tokens the application sends, newest last. */
 function trackTokens(ctx, tokens) {
   ctx.on('request', (req) => {
     let t = null;
-    try { t = P.bearerOf(req.headers().authorization); } catch (_) { /* header gone */ }
+    try { t = P.bearerOf(req.headers().authorization); } catch (_) { return; }
     if (t && tokens[tokens.length - 1] !== t) { const i = tokens.indexOf(t); if (i >= 0) tokens.splice(i, 1); tokens.push(t); }
   });
 }
 
-/**
- * Open `url` headless with the given cookies/storageState and report where it lands:
- * { status: 'logged'|'login'|'elsewhere', hosts, state }. Waits for client-side SSO redirects to
- * settle (up to PROBE_POLLS seconds) before deciding.
- */
-async function probe(url, { state, cookies, selector, insecure, visitFirst }) {
-  const targetHost = new URL(url).host;
-  const b = await playwright().chromium.launch();
-  try {
-    // Playwright's storageState only knows cookies/origins; our extra keys (tokens) must not leak in.
-    const ss = state ? { cookies: state.cookies || [], origins: state.origins || [] } : undefined;
-    const ctx = await b.newContext({ storageState: ss, ignoreHTTPSErrors: !!insecure });
-    if (cookies && cookies.length) await ctx.addCookies(cookies);
-    const hosts = new Set();
-    const tokens = [];
-    const trail = [];
-    trackHosts(ctx, hosts, trail);
-    trackTokens(ctx, tokens);
-    const page = await ctx.newPage();
-    trackStatus(page);
-    // A login route that authenticates on visit (from the site config): hit it, then the target.
-    if (visitFirst) { try { await page.goto(visitFirst, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT_MS }); } catch (_) { /* judged below */ } }
-    try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS }); } catch (_) { /* judged below */ }
-    await page.waitForLoadState('networkidle', { timeout: IDLE_TIMEOUT_MS }).catch(() => {});
-    let last = null;
-    let status = 'elsewhere';
-    for (let i = 0; i < PROBE_POLLS; i++) {
-      const s = await snapshot(page, targetHost, selector);
-      if (s.state === 'logged' && last && last.state === 'logged') { status = 'logged'; break; }
-      if (last && s.url === last.url && s.state !== 'logged') { status = s.state; break; }
-      status = s.state;
-      last = s;
-      await sleep(POLL_MS);
+/** Keeps the latest authenticated JSON GET the application makes on the target's site. */
+function trackChecks(ctx, targetSite) {
+  const seen = { last: null };
+  ctx.on('response', async (res) => {
+    try {
+      const req = res.request();
+      if (!['fetch', 'xhr'].includes(req.resourceType()) || req.method() !== 'GET') return;
+      if (res.status() < 200 || res.status() >= 300 || !/json/i.test(res.headers()['content-type'] || '')) return;
+      const u = new URL(req.url());
+      if (P.siteOf(u.hostname) !== targetSite) return;
+      const h = await req.allHeaders();
+      const bearer = /^Bearer\s+\S+$/i.test(h.authorization || '');
+      const auth = bearer ? 'bearer' : h.cookie ? 'cookie' : null;
+      if (auth) seen.last = { url: u.href, auth, header: bearer ? h.authorization : null, status: res.status() };
+    } catch (_) {
+      return;
     }
-    return { status, hosts, tokens, trail, landed: P.pagePath(page.url()), state: await ctx.storageState() };
-  } finally {
-    await b.close();
+  });
+  return seen;
+}
+
+/** Confirms that a candidate endpoint refuses a request without credentials. */
+async function confirmCheck(candidate, insecure) {
+  if (!candidate) return null;
+  try {
+    const anon = await request(candidate.url, { insecure, maxRedirects: 0 });
+    return judgeCheck({ withStatus: candidate.status, withoutStatus: anon.status }) ? { url: candidate.url, auth: candidate.auth, header: candidate.header } : null;
+  } catch (_) {
+    return null;
   }
 }
 
-/**
- * Open `url` (already resolved to the target origin) in a fresh headless context with `state` and
- * report { ok, landed }: ok only when it ends on the target host, off a login route, without a
- * password field (and matching `selector` when set).
- */
+/** Reads the sessionStorage of the context's pages that sit on the given site. */
+async function captureSessionStorage(ctx, targetSite) {
+  const out = {};
+  for (const page of ctx.pages()) {
+    let u;
+    try { u = new URL(page.url()); } catch (_) { continue; }
+    if (!/^https?:$/.test(u.protocol) || P.siteOf(u.hostname) !== targetSite) continue;
+    try {
+      const entries = await page.evaluate((skip) => Object.entries(sessionStorage).filter(([k]) => k !== skip), SEED_KEY);
+      if (entries.length) out[u.origin] = Object.fromEntries(entries);
+    } catch (_) {
+      continue;
+    }
+  }
+  return out;
+}
+
+function inflightCounter(ctx) {
+  const c = { n: 0, last: Date.now() };
+  const up = () => { c.n++; c.last = Date.now(); };
+  const down = () => { c.n = Math.max(0, c.n - 1); c.last = Date.now(); };
+  ctx.on('request', up);
+  ctx.on('requestfinished', down);
+  ctx.on('requestfailed', down);
+  return c;
+}
+
+/** Waits for the page to load, its network to go quiet and its URL to stop changing. */
+async function settle(page, inflight, deadline) {
+  await page.waitForLoadState('load', { timeout: Math.max(1, deadline - Date.now()) }).catch(() => null);
+  const quietCap = Math.min(deadline, Date.now() + QUIET_CAP_MS);
+  while (Date.now() < quietCap && !(inflight.n === 0 && Date.now() - inflight.last >= QUIET_MS)) await sleep(50);
+  let url = page.url();
+  while (Date.now() < deadline) {
+    await sleep(STABLE_MS);
+    if (page.url() === url && inflight.n === 0) return;
+    url = page.url();
+    await page.waitForLoadState('load', { timeout: Math.max(1, deadline - Date.now()) }).catch(() => null);
+  }
+}
+
+/** One headless Chromium shared by every check of a login run. */
+class BrowserSession {
+  constructor({ insecure }) {
+    this.insecure = !!insecure;
+    this.browser = null;
+  }
+
+  /** Opens the target in a fresh context with the given session and reports what it proves. */
+  async probe(url, { state, cookies, sessionStorage, markers = NO_MARKERS, visitFirst, learn = false } = {}) {
+    if (!this.browser) this.browser = await playwright().chromium.launch();
+    const targetHost = new URL(url).host;
+    const targetSite = P.siteOf(new URL(url).hostname);
+    const ss = state ? { cookies: state.cookies || [], origins: state.origins || [] } : undefined;
+    const ctx = await this.browser.newContext({ storageState: ss, ignoreHTTPSErrors: this.insecure });
+    try {
+      await ctx.route('**/*', (route) => (BLOCKED.has(route.request().resourceType()) ? route.abort() : route.continue()));
+      if (cookies && cookies.length) await ctx.addCookies(cookies);
+      if (sessionStorage && Object.keys(sessionStorage).length) await ctx.addInitScript({ content: initScriptSource(sessionStorage) });
+      const hosts = new Set(), tokens = [], trail = [];
+      trackHosts(ctx, hosts, trail);
+      trackTokens(ctx, tokens);
+      const checks = learn ? trackChecks(ctx, targetSite) : null;
+      const inflight = inflightCounter(ctx);
+      const page = await ctx.newPage();
+      trackStatus(page);
+      const deadline = Date.now() + PROBE_BUDGET_MS;
+      if (visitFirst) {
+        await page.goto(visitFirst, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS }).catch(() => null);
+        await settle(page, inflight, deadline);
+      }
+      await page.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS }).catch(() => null);
+      await settle(page, inflight, deadline);
+      const snap = await snapshot(page, targetHost, markers);
+      const logged = snap.state === 'logged';
+      return {
+        verdict: snap.verdict,
+        landed: P.pagePath(page.url()),
+        trail, hosts, tokens,
+        state: await ctx.storageState(),
+        sessionStorage: logged ? await captureSessionStorage(ctx, targetSite) : {},
+        check: logged && checks ? await confirmCheck(checks.last, this.insecure) : null,
+      };
+    } finally {
+      await ctx.close().catch(() => null);
+    }
+  }
+
+  /** Closes the shared Chromium. */
+  async close() {
+    if (this.browser) await this.browser.close().catch(() => null);
+    this.browser = null;
+  }
+}
+
+/** Opens the target once in its own headless browser and reports where it lands. */
+async function probe(url, { state, cookies, selector, insecure, visitFirst }) {
+  const s = new BrowserSession({ insecure });
+  try {
+    const r = await s.probe(url, { state, cookies, visitFirst, markers: { ...NO_MARKERS, selector: selector || null } });
+    return { status: r.verdict.state, hosts: r.hosts, tokens: r.tokens, trail: r.trail, landed: r.landed, state: r.state };
+  } finally {
+    await s.close();
+  }
+}
+
+/** Checks that a session opens the URL signed in. */
 async function verify(url, state, { selector, insecure }) {
   const r = await probe(url, { state, selector, insecure });
   return { ok: r.status === 'logged', landed: r.landed };
 }
 
-// --- Login window ---
-
-/**
- * Keep `tag` in front of the page title, across title changes and navigations. Runs in the page.
- * Observes `document`, not `documentElement`: an init script runs before <html> exists.
- */
 function keepTitle(t) {
   const set = () => { if (!document.title.startsWith(t)) document.title = t + (document.title ? ' \u2014 ' + document.title : ''); };
   set();
@@ -170,6 +261,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     win.browser.on('disconnected', () => { closed = true; });
     trackHosts(win.ctx, hosts, trail);
     trackTokens(win.ctx, tokens);
+    const checks = trackChecks(win.ctx, targetSite);
     win.ctx.pages().forEach((pg) => P.addTrail(trail, pg.url())); // the --app window already navigated
     win.ctx.pages().forEach(trackStatus);
     win.ctx.on('page', trackStatus);
@@ -185,7 +277,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
       if (!pages.length) throw new AnyssoError('window_closed_by_user', 'window_closed_by_user', 'login window closed before login finished');
       let ok = false;
       for (const page of pages) {
-        const s = await snapshot(page, targetHost, selector);
+        const s = await snapshot(page, targetHost, { ...NO_MARKERS, selector: selector || null });
         last = s;
         P.addTrail(trail, s.url);
         const prev = seen.get(page);
@@ -204,13 +296,13 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
       }
       if (ok) {
         hosts.add(new URL(url).hostname);
-        return { state: await win.ctx.storageState(), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
+        return { state: await win.ctx.storageState(), sessionStorage: await captureSessionStorage(win.ctx, targetSite), check: await confirmCheck(checks.last, insecure), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
       }
       await sleep(POLL_MS);
     }
     if (!enter) throw new AnyssoError('timeout', 'timeout', `login not detected within ${Math.round(timeoutMs / 1000)}s`);
     hosts.add(new URL(url).hostname);
-    return { state: await win.ctx.storageState(), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
+    return { state: await win.ctx.storageState(), sessionStorage: await captureSessionStorage(win.ctx, targetSite), check: await confirmCheck(checks.last, insecure), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
   } catch (e) {
     e.trail = trail; e.last = last;
     throw e;
@@ -219,4 +311,4 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
   }
 }
 
-module.exports = { probe, verify, loginWindow, keepTitle };
+module.exports = { BrowserSession, probe, verify, loginWindow, keepTitle };
