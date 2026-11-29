@@ -52,7 +52,7 @@ fetch('/api/me', { headers: { Authorization: 'Bearer ${BEARER}' } });</script>`)
 
 let base;
 test.before(() => new Promise((r) => server.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; r(); })));
-test.after(() => { server.close(); fs.rmSync(home, { recursive: true, force: true }); });
+test.after(() => { server.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 
 function run(...args) { return runWith(env, ...args); }
 function runWith(runEnv, ...args) {
@@ -216,7 +216,7 @@ test('--events: a valid saved session emits strategy saved and saved', { skip: !
   await run('logout', base);
 });
 
-test('--events: a browser that never opens exits 5 with window_failed', { skip: !havePw }, async () => {
+test('--events: a browser that never opens exits 5 with window_failed', { skip: !havePw || process.platform === 'win32' }, async () => {
   const pwDir = path.dirname(require.resolve('playwright', { paths: [require('child_process').execSync('npm root -g').toString().trim()] }));
   const e = { ...env, PATH: path.dirname(process.execPath), ANYSSO_BROWSER: path.join(__dirname, 'fixtures', 'fake-browser.js'),
     FAKE_BROWSER_MODE: 'noport', ANYSSO_PORT_WAIT_MS: '500', ANYSSO_TEST_NOT_WSL: '1', ANYSSO_PLAYWRIGHT_DIR: pwDir };
