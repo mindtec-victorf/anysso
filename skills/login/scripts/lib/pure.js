@@ -1,5 +1,4 @@
 'use strict';
-const crypto = require('crypto');
 const path = require('path');
 
 /** Whether a host is an IP literal or a single-label name. */
@@ -236,7 +235,7 @@ function filterState(state, sites) {
 }
 
 function chromiumKey(password, iterations) {
-  return crypto.pbkdf2Sync(password, 'saltysalt', iterations, 16, 'sha1');
+  return require('crypto').pbkdf2Sync(password, 'saltysalt', iterations, 16, 'sha1');
 }
 
 /** Decrypts one Chromium cookie value. */
@@ -245,9 +244,9 @@ function chromiumDecrypt(enc, key, hostKey) {
   const prefix = buf.subarray(0, 3).toString();
   if (prefix !== 'v10' && prefix !== 'v11') return null;
   try {
-    const d = crypto.createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
+    const d = require('crypto').createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
     let out = Buffer.concat([d.update(buf.subarray(3)), d.final()]);
-    const h = crypto.createHash('sha256').update(hostKey).digest();
+    const h = require('crypto').createHash('sha256').update(hostKey).digest();
     if (out.length >= 32 && out.subarray(0, 32).equals(h)) out = out.subarray(32);
     return out.toString('utf8');
   } catch (_) { return null; }

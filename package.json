@@ -16,7 +16,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test \"test/*.test.js\" && node --test perf/budgets.js"
   },
   "peerDependencies": {
     "playwright": ">=1.40"

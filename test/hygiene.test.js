@@ -74,7 +74,7 @@ function commentsOf(src) {
 }
 
 test('code carries no comment other than function documentation', () => {
-  const offenders = jsFiles(['skills', 'test', 'docs/media/make'])
+  const offenders = jsFiles(['skills', 'test', 'perf', 'docs/media/make'])
     .map((f) => [path.relative(ROOT, f), commentsOf(fs.readFileSync(f, 'utf8'))])
     .filter(([, lines]) => lines.length)
     .map(([f, lines]) => `${f}:${lines.join(',')}`);
