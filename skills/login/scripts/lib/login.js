@@ -4,7 +4,6 @@ const config = require('./config');
 const store = require('./store');
 const { AnyssoError, success } = require('./contract');
 const { judge, judgeCheck, markersOf } = require('./verdict');
-const { CookieJar, request, evidenceOf, anonymousOf } = require('./http');
 
 const DEFAULT_TTL_S = 300;
 const DEFAULT_TIMEOUT_S = 300;
@@ -13,6 +12,10 @@ const BUSY_POLL_MS = 1000;
 const WEAK_PROOFS = new Set(['anonymous_differs', 'heuristic']);
 
 const noop = () => {};
+
+function http() {
+  return require('./http');
+}
 
 function loadSite(configFile, host, hostname) {
   let found;
@@ -103,27 +106,27 @@ function learnHosts(run, urls) {
 
 async function anonymous(run) {
   if (!run.anonymous) {
-    try { run.anonymous = await anonymousOf(run.url, { insecure: run.insecure }); } catch (_) { run.anonymous = { url: run.url, status: 0 }; }
+    try { run.anonymous = await http().anonymousOf(run.url, { insecure: run.insecure }); } catch (_) { run.anonymous = { url: run.url, status: 0 }; }
   }
   return run.anonymous;
 }
 
 async function httpPage(run, cookies, anon) {
-  const jar = new CookieJar(cookies);
-  const r = await request(run.url, { jar, insecure: run.insecure });
+  const jar = new (http().CookieJar)(cookies);
+  const r = await http().request(run.url, { jar, insecure: run.insecure });
   learnHosts(run, r.trail);
-  const e = evidenceOf(r, run.host, run.markers);
+  const e = http().evidenceOf(r, run.host, run.markers);
   e.anonymous = anon;
   return { verdict: judge(e, 'http'), jar, response: r };
 }
 
 async function checkPasses(run, check, session) {
   const headers = check.auth === 'bearer' && check.header ? { authorization: check.header } : {};
-  const jar = check.auth === 'cookie' || !check.header ? new CookieJar(session.state.cookies) : null;
+  const jar = check.auth === 'cookie' || !check.header ? new (http().CookieJar)(session.state.cookies) : null;
   try {
-    const withCreds = await request(check.url, { jar, headers, insecure: run.insecure, maxRedirects: 0 });
+    const withCreds = await http().request(check.url, { jar, headers, insecure: run.insecure, maxRedirects: 0 });
     if (withCreds.status < 200 || withCreds.status >= 300) return false;
-    const without = await request(check.url, { insecure: run.insecure, maxRedirects: 0 });
+    const without = await http().request(check.url, { insecure: run.insecure, maxRedirects: 0 });
     return judgeCheck({ withStatus: withCreds.status, withoutStatus: without.status });
   } catch (_) {
     return false;
@@ -172,8 +175,8 @@ function routeHint(run, landed) {
 
 async function routeLogin(run) {
   if (run.probeMode !== 'browser') {
-    const jar = new CookieJar();
-    const first = await request(run.route.url, { jar, insecure: run.insecure });
+    const jar = new (http().CookieJar)();
+    const first = await http().request(run.route.url, { jar, insecure: run.insecure });
     pathsOf(first.trail).forEach((t) => P.pushTrail(run.trail, t));
     if (first.setCookie) {
       const anon = await anonymous(run);
@@ -183,7 +186,7 @@ async function routeLogin(run) {
         return { state: { cookies: h.jar.list(), origins: [] }, sessionStorage: {}, tokens: [], check: null, probe: 'http', landed: P.pagePath(h.response.url), trail: run.trail, proof: h.verdict.proof, anonymous: anon };
       }
       if (h.verdict.state === 'login') return routeFailed(run, P.pagePath(h.response.url));
-    } else if (first.trail.length > 1 && judge(evidenceOf(first, run.host, run.markers), 'http').state === 'login') {
+    } else if (first.trail.length > 1 && judge(http().evidenceOf(first, run.host, run.markers), 'http').state === 'login') {
       return routeFailed(run, P.pagePath(first.url));
     }
   }
@@ -268,8 +271,8 @@ async function loginWindow(run) {
 async function verifies(run, candidate, kind) {
   if (!run.verifyUrl) return true;
   if (kind === 'cookie' && candidate.probe === 'http') {
-    const r = await request(run.verifyUrl, { jar: new CookieJar(candidate.state.cookies), insecure: run.insecure });
-    return judge(evidenceOf(r, run.host, run.markers), 'browser').state === 'logged';
+    const r = await http().request(run.verifyUrl, { jar: new (http().CookieJar)(candidate.state.cookies), insecure: run.insecure });
+    return judge(http().evidenceOf(r, run.host, run.markers), 'browser').state === 'logged';
   }
   const p = await browserOf(run).probe(run.verifyUrl, { state: candidate.state, sessionStorage: candidate.sessionStorage, markers: run.markers });
   return p.verdict.state === 'logged';

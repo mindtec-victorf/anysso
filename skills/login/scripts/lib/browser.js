@@ -10,9 +10,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const POLL_MS = 1000;
 const NAV_TIMEOUT_MS = 30000;
 const PROBE_BUDGET_MS = 12000;
-const QUIET_MS = 500;
+const QUIET_MS = 300;
+const SETTLE_TICK_MS = 50;
 const QUIET_CAP_MS = 5000;
-const STABLE_MS = 300;
 const LOGGED_POLLS = 2;
 const STUCK_POLLS = 3;
 const MAX_REOPENS = 2;
@@ -125,18 +125,21 @@ function inflightCounter(ctx) {
   return c;
 }
 
-/** Waits for the page to load, its network to go quiet and its URL to stop changing. */
+/** Waits for the page to load and then for its network and URL to stay still. */
 async function settle(page, inflight, deadline) {
   await page.waitForLoadState('load', { timeout: Math.max(1, deadline - Date.now()) }).catch(() => null);
-  const quietCap = Math.min(deadline, Date.now() + QUIET_CAP_MS);
-  while (Date.now() < quietCap && !(inflight.n === 0 && Date.now() - inflight.last >= QUIET_MS)) await sleep(50);
+  const cap = Math.min(deadline, Date.now() + QUIET_CAP_MS);
   let url = page.url();
-  while (Date.now() < deadline) {
-    await sleep(STABLE_MS);
-    if (page.url() === url && inflight.n === 0) return;
-    url = page.url();
-    await page.waitForLoadState('load', { timeout: Math.max(1, deadline - Date.now()) }).catch(() => null);
+  let since = Date.now();
+  while (Date.now() < cap) {
+    await sleep(SETTLE_TICK_MS);
+    if (page.url() !== url || inflight.n > 0) { url = page.url(); since = Math.max(Date.now(), inflight.last); continue; }
+    if (Date.now() - Math.max(since, inflight.last) >= QUIET_MS) return;
   }
+}
+
+function samePage(a, b) {
+  try { const x = new URL(a), y = new URL(b); return x.origin === y.origin && x.pathname === y.pathname; } catch (_) { return false; }
 }
 
 /** One headless Chromium shared by every check of a login run. */
@@ -169,8 +172,10 @@ class BrowserSession {
         await page.goto(visitFirst, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS }).catch(() => null);
         await settle(page, inflight, deadline);
       }
-      await page.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS }).catch(() => null);
-      await settle(page, inflight, deadline);
+      if (!visitFirst || !samePage(page.url(), url)) {
+        await page.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT_MS }).catch(() => null);
+        await settle(page, inflight, deadline);
+      }
       const snap = await snapshot(page, targetHost, markers);
       const logged = snap.state === 'logged';
       return {

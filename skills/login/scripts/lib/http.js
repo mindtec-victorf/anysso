@@ -1,6 +1,5 @@
 'use strict';
 const http = require('http');
-const https = require('https');
 const { cookieMatchesUrl } = require('./pure');
 
 const MAX_BODY = 1024 * 1024;
@@ -65,7 +64,7 @@ class CookieJar {
 
 function once(url, { method, headers, body, rejectUnauthorized }) {
   const u = new URL(url);
-  const lib = u.protocol === 'https:' ? https : http;
+  const lib = u.protocol === 'https:' ? require('https') : http;
   return new Promise((resolve, reject) => {
     const req = lib.request(u, { method, headers, rejectUnauthorized, timeout: TIMEOUT_MS }, (res) => {
       const chunks = [];
