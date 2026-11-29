@@ -77,6 +77,8 @@ async function login(target, opts = {}) {
     trail: [], hints: [], reason: 'no_session', landed: null, anonymous: null, browser: null,
   };
   try {
+    const hit = cached(run, usableSession(run));
+    if (hit) return hit;
     return await store.withLock(host, run.account, () => ladder(run), { timeoutMs: run.timeoutS * 1000 + 60000 });
   } finally {
     if (run.browser) await run.browser.close();
@@ -328,16 +330,24 @@ function resultOf(run, f) {
   return success({ ...f, host: run.host, origin: run.origin, account: run.account, user: run.user, trail: run.trail, hints: run.hints, events: run.opts.eventsFile || null });
 }
 
-async function ladder(run) {
+function usableSession(run) {
   const saved = run.opts.fresh ? null : store.loadSession(run.host, run.account);
-  const usable = saved && (saved.meta.user ?? null) === run.user ? saved : null;
+  return saved && (saved.meta.user ?? null) === run.user ? saved : null;
+}
+
+function cached(run, usable) {
   const fresh = usable && run.ttl > 0 && Date.now() - Date.parse(usable.meta.validatedAt) < run.ttl * 1000;
   const alive = usable && (!usable.meta.expiresAt || Date.parse(usable.meta.expiresAt) > Date.now());
   const verified = usable && (!run.verifyUrl || usable.meta.verify === run.verifyUrl);
-  if (fresh && alive && verified) {
-    run.emit('strategy', true, { name: 'cached' });
-    return resultOf(run, { method: 'cached', kind: usable.meta.kind, probe: usable.meta.probe, validatedAt: usable.meta.validatedAt, expiresAt: usable.meta.expiresAt, files: usable.files, landed: usable.meta.landed || null });
-  }
+  if (!(fresh && alive && verified)) return null;
+  run.emit('strategy', true, { name: 'cached' });
+  return resultOf(run, { method: 'cached', kind: usable.meta.kind, probe: usable.meta.probe, validatedAt: usable.meta.validatedAt, expiresAt: usable.meta.expiresAt, files: usable.files, landed: usable.meta.landed || null });
+}
+
+async function ladder(run) {
+  const usable = usableSession(run);
+  const hit = cached(run, usable);
+  if (hit) return hit;
   if (usable) {
     const c = await revalidate(run, usable);
     if (c) { const r = await finish(run, c, 'saved'); if (r) return r; }
