@@ -16,7 +16,7 @@ const U = `http://127.0.0.1:${PORT}`;
 const cmds = [
   `anysso login ${U}/app --config sites.json --user alice`,
   `anysso login ${U}/app --config sites.json --user alice`,
-  `curl -s -H "Cookie: $(anysso export ${U}/app)" ${U}/api/me`,
+  `curl -s -H "Cookie: $(anysso export ${U}/app --user alice)" ${U}/api/me`,
   `anysso status`,
 ];
 const server = createApp().listen(PORT, '127.0.0.1', () => {
