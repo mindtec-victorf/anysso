@@ -186,7 +186,9 @@ async function raise(ctx, page, box) {
 }
 
 function windowPid(title) {
-  const pattern = P.windowTitlePattern(title).replace(/'/g, "''");
+  const like = P.windowTitlePattern(title);
+  if (!like) return null;
+  const pattern = like.replace(/'/g, "''");
   const r = cp.spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Get-Process | Where-Object { $_.MainWindowTitle -like '${pattern}' } | Select-Object -First 1 -ExpandProperty Id`],
   { cwd: isWsl() ? '/mnt/c' : undefined, encoding: 'utf8', timeout: POWERSHELL_TIMEOUT_MS });

@@ -12,10 +12,16 @@ function cachedDir() {
   try { return JSON.parse(fs.readFileSync(runtimeFile(), 'utf8')).playwright || null; } catch (_) { return null; }
 }
 
+/** How to run `npm root -g`: one shell string on Windows (npm.cmd needs a shell, and Node 24 deprecates args with a shell, DEP0190), a plain exec elsewhere. */
+function npmRootCall(platform) {
+  return platform === 'win32' ? { command: 'npm root -g' } : { file: 'npm', args: ['root', '-g'] };
+}
+
 function globalDir() {
   try {
-    const o = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: process.platform === 'win32' };
-    const root = cp.execFileSync('npm', ['root', '-g'], o).trim();
+    const o = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    const c = npmRootCall(process.platform);
+    const root = (c.command ? cp.execSync(c.command, o) : cp.execFileSync(c.file, c.args, o)).trim();
     return root ? path.join(root, 'playwright') : null;
   } catch (_) {
     return null;
@@ -58,4 +64,4 @@ function playwright() {
   throw new AnyssoError('missing_dependency', 'missing_dependency', 'Playwright not found. Install it: npm i -g playwright && npx playwright install --only-shell chromium');
 }
 
-module.exports = { playwright };
+module.exports = { playwright, npmRootCall };
