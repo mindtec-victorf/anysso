@@ -55,4 +55,4 @@ Open an issue to claim an item, so work is not duplicated.
 
 ## Pull requests
 
-Small and focused, with tests. By contributing you agree to license your work under the MIT License.
+Small and focused, with tests. By contributing you agree to license your work under the PolyForm Shield License 1.0.0.

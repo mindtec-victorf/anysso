@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml"><img src="https://github.com/mindtec-victorf/anysso/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Shield%201.0.0-blue.svg" alt="License: PolyForm Shield 1.0.0"></a>
   <br>
   <img src="https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white" alt="Windows">
   <img src="https://img.shields.io/badge/WSL-supported-4E9A06?logo=linux&logoColor=white" alt="WSL">
@@ -106,4 +106,4 @@ Windows, WSL, macOS and Linux. Requires Node.js 22.13 or newer.
 - [docs/reference.md](docs/reference.md): how sessions are found, performance, platforms, security.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help.
 
-MIT licensed.
+[PolyForm Shield 1.0.0](LICENSE): free to use and change, including at work; selling it or offering a competing product is not allowed.

@@ -2,7 +2,7 @@
   "name": "anysso",
   "version": "1.0.0",
   "description": "Log in to any web system once (SSO or not) and reuse the session from scripts, tests and AI agents.",
-  "license": "MIT",
+  "license": "PolyForm-Shield-1.0.0",
   "keywords": [
     "sso",
     "login",
