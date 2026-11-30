@@ -102,6 +102,11 @@ function centerBox(work, w, h) {
   return { width, height, left: work.x + Math.max(0, Math.round((work.width - width) / 2)), top: work.y + Math.max(0, Math.round((work.height - height) / 2)) };
 }
 
+/** Whether to raise the login window once more: after `afterMs`, once, and only when another app took the focus. */
+function shouldRefocus({ elapsedMs, afterMs, refocused, focused }) {
+  return !refocused && elapsedMs >= afterMs && focused === false;
+}
+
 /** Whether a host name points at this machine. */
 function isLoopback(host) {
   host = host.replace(/^\[|\]$/g, '');
@@ -350,6 +355,7 @@ function windowTitlePattern(title) {
 }
 
 module.exports = {
+  shouldRefocus,
   browserCandidates, installHint, wslMirrored, windowTitlePattern,
   siteOf, resolveAfterLogin, parseWindowSize, nodeAtLeast, hostGlob, matchSite, isPrivateHost, isDenylisted, userRoute, forbiddenKeys, centerBox,
   isLoopback, isLoginUrl, pagePath, pushTrail, addTrail, resolveVerify, hintOwnLoginForm, hintHandshake, cookieMatchesUrl, cookieHeader, netscapeJar,
