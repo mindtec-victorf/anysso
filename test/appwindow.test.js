@@ -96,3 +96,37 @@ test('confirmVisible stops at once when the window was closed', async () => {
   assert.ok(Date.now() - t0 < 8000, 'took ' + (Date.now() - t0) + 'ms');
 });
 
+
+test('popupBox centers on the cached screen without asking PowerShell', () => {
+  const file = path.join(process.env.ANYSSO_HOME, 'screen.json');
+  fs.rmSync(file, { force: true });
+  assert.deepEqual(A.popupBox({ width: 520, height: 720 }), { width: 520, height: 720, left: null, top: null });
+  fs.writeFileSync(file, JSON.stringify({ x: 0, y: 0, width: 1000, height: 800 }));
+  const t0 = Date.now();
+  assert.deepEqual(A.popupBox({ width: 520, height: 720 }), { width: 520, height: 720, left: 240, top: 40 });
+  assert.ok(Date.now() - t0 < 100, 'took ' + (Date.now() - t0) + ' ms');
+});
+
+test('bringToFront centers the window on the screen the browser reports and caches it', async () => {
+  const file = path.join(process.env.ANYSSO_HOME, 'screen.json');
+  fs.rmSync(file, { force: true });
+  const sent = [];
+  const cdp = { send: async (m, p) => { sent.push([m, p]); return m === 'Browser.getWindowForTarget' ? { windowId: 7 } : m === 'Browser.getWindowBounds' ? { bounds: { left: 240, top: 40, width: 520, height: 720 } } : {}; } };
+  const ctx = { newCDPSession: async () => cdp };
+  const page = { bringToFront: async () => {}, evaluate: async () => ({ x: 0, y: 0, width: 1000, height: 800 }) };
+  const r = await A.bringToFront(ctx, page, { width: 520, height: 720, left: null, top: null });
+  assert.equal(r.windowId, 7);
+  const sized = sent.filter(([m, p]) => m === 'Browser.setWindowBounds' && p.bounds.width);
+  assert.deepEqual(sized.at(-1)[1].bounds, { width: 520, height: 720, left: 240, top: 40 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { x: 0, y: 0, width: 1000, height: 800 });
+});
+
+test('refocus raises the window again without moving or resizing it', async () => {
+  const sent = [];
+  const cdp = { send: async (m, p) => { sent.push([m, p]); return m === 'Browser.getWindowForTarget' ? { windowId: 7 } : {}; } };
+  let front = 0;
+  await A.refocus({ newCDPSession: async () => cdp }, { bringToFront: async () => { front++; } });
+  const states = sent.filter(([m]) => m === 'Browser.setWindowBounds').map(([, p]) => p.bounds);
+  assert.deepEqual(states, [{ windowState: 'minimized' }, { windowState: 'normal' }]);
+  assert.equal(front, 1);
+});
