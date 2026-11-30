@@ -105,7 +105,9 @@ Every command answers `--json` with one line: `anysso.status/1`, `anysso.doctor/
 | 9 | `needs_wsl_mirrored` | offer `networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`, then `wsl --shutdown` |
 
 `--events` adds one JSON line per step before the result (`run`, `strategy`, `busy`, `browser_found`,
-`window_open`, `waiting_login`, `logged_in`, `saved`), each with `durationMs`. Say the window opened
+`window_open`, `waiting_login`, `window_refocused`, `logged_in`, `saved`), each with `durationMs`.
+`window_refocused` means another app took the focus and the window was raised once more after 10 s:
+tell the user it is in front again. Say the window opened
 only after `window_open` and the user signed in only after `saved`. `--verbose` prints human progress
 on stderr.
 
