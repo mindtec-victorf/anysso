@@ -139,7 +139,7 @@ test('login window: detects the login and saves the session', { skip: !havePw ||
   const code = await new Promise((r) => p.on('exit', r));
   assert.equal(code, 0, err);
   const ls = out.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(ls.pop().source, 'login window');
+  assert.equal(ls.pop().method, 'window');
   const stages = ls.map((e) => e.stage).filter((s) => ['browser_found', 'window_open', 'waiting_login', 'logged_in', 'saved'].includes(s));
   assert.deepEqual(stages, ['browser_found', 'window_open', 'waiting_login', 'logged_in', 'saved']);
   assert.ok([true, 'unconfirmed', 'cdp'].includes(ls.find((e) => e.stage === 'window_open').visible), out);
