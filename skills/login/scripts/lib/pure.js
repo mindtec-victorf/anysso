@@ -344,8 +344,9 @@ function wslMirrored({ wslinfo, wslconfig }) {
 
 /** Builds the PowerShell pattern that finds the login window by title. */
 function windowTitlePattern(title) {
-  const text = String(title).replace(/[\u{10000}-\u{10FFFF}]/gu, '').trim();
-  return '*' + text.replace(/[[\]*?`]/g, (c) => '`' + c) + '*';
+  const parts = String(title).split(/[\u{10000}-\u{10FFFF}\u{FE0F}\u{200D}\u{2600}-\u{27BF}]+/u).map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  return '*' + parts.map((p) => p.replace(/[[\]*?`]/g, (c) => '`' + c)).join('*') + '*';
 }
 
 module.exports = {

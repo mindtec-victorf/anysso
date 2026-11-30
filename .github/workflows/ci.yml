@@ -19,6 +19,15 @@ jobs:
           node-version: '22'
       - run: npm install -g playwright@1.61.0
       - run: npx playwright@1.61.0 install --only-shell chromium
-      - run: npm test
+      - name: npm test (Node 22)
+        run: npm test
+        env:
+          ANYSSO_PERF_FACTOR: '3'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install -g playwright@1.61.0
+      - name: npm test (Node 24)
+        run: npm test
         env:
           ANYSSO_PERF_FACTOR: '3'
