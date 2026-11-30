@@ -300,3 +300,12 @@ test('windowTitlePattern turns an emoji inside the title into a wildcard and giv
   assert.equal(P.windowTitlePattern('\u{1F469}‍\u{1F4BB} Dev'), '*Dev*');
   assert.equal(P.windowTitlePattern('\u{1F510}️'), null);
 });
+
+test('shouldRefocus: once, after the delay, only when the window lost the focus', () => {
+  const base = { afterMs: 10000, refocused: false, focused: false };
+  assert.equal(P.shouldRefocus({ ...base, elapsedMs: 9999 }), false);
+  assert.equal(P.shouldRefocus({ ...base, elapsedMs: 10000 }), true);
+  assert.equal(P.shouldRefocus({ ...base, elapsedMs: 20000, refocused: true }), false);
+  assert.equal(P.shouldRefocus({ ...base, elapsedMs: 20000, focused: true }), false);
+  assert.equal(P.shouldRefocus({ ...base, elapsedMs: 20000, focused: null }), false);
+});

@@ -69,18 +69,27 @@ function acquireLock(host) {
   return { busy: { pid: null, host: null } };
 }
 
-function workArea() {
-  if (process.platform !== 'win32' && !isWsl()) return null;
-  const r = cp.spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    'Add-Type -AssemblyName System.Windows.Forms; $a=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; "$($a.X) $($a.Y) $($a.Width) $($a.Height)"'],
-  { cwd: isWsl() ? '/mnt/c' : undefined, encoding: 'utf8', timeout: POWERSHELL_TIMEOUT_MS });
-  const [x, y, width, height] = String(r.stdout || '').trim().split(/\s+/).map(Number);
-  return r.status === 0 && width > 0 && height > 0 ? { x, y, width, height } : null;
+const screenFile = () => path.join(store.HOME(), 'screen.json');
+const validArea = (a) => !!a && [a.x, a.y, a.width, a.height].every(Number.isFinite) && a.width > 0 && a.height > 0;
+
+function cachedScreen() {
+  try { const a = JSON.parse(fs.readFileSync(screenFile(), 'utf8')); return validArea(a) ? a : null; } catch (_) { return null; }
 }
 
-/** Computes the login popup geometry. */
+function rememberScreen(a) {
+  try {
+    const prev = cachedScreen();
+    if (prev && ['x', 'y', 'width', 'height'].every((k) => prev[k] === a[k])) return;
+    fs.mkdirSync(store.HOME(), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(screenFile(), JSON.stringify(a), { mode: 0o600 });
+  } catch (_) {
+    return;
+  }
+}
+
+/** Computes the login popup geometry, centered on the screen the browser reported last time. */
 function popupBox(size) {
-  const wa = workArea();
+  const wa = cachedScreen();
   return wa ? P.centerBox(wa, size.width, size.height) : { width: size.width, height: size.height, left: null, top: null };
 }
 
@@ -179,10 +188,25 @@ async function raise(ctx, page, box) {
   const set = (bounds) => cdp.send('Browser.setWindowBounds', { windowId, bounds }).catch(() => {});
   await set({ windowState: 'minimized' });
   await set({ windowState: 'normal' });
+  const area = await page.evaluate(() => ({ x: screen.availLeft, y: screen.availTop, width: screen.availWidth, height: screen.availHeight })).catch(() => null);
+  if (validArea(area)) { rememberScreen(area); box = P.centerBox(area, box.width, box.height); }
   await set(box.left !== null ? { width: box.width, height: box.height, left: box.left, top: box.top } : { width: box.width, height: box.height });
   await page.bringToFront().catch(() => {});
   const { bounds } = await cdp.send('Browser.getWindowBounds', { windowId });
   return { windowId, bounds };
+}
+
+/** Raises the login window again, where the user left it, when it may have been covered. */
+async function refocus(ctx, page) {
+  try {
+    const cdp = await ctx.newCDPSession(page);
+    const { windowId } = await cdp.send('Browser.getWindowForTarget');
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } }).catch(() => {});
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }).catch(() => {});
+  } catch (_) {
+    return page.bringToFront().catch(() => {});
+  }
+  return page.bringToFront().catch(() => {});
 }
 
 function windowPid(title) {
@@ -261,4 +285,4 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored 
   throw new AnyssoError('window_failed', 'window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
 }
 
-module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, killAll };
+module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, killAll, refocus };

@@ -16,6 +16,7 @@ const QUIET_CAP_MS = 5000;
 const LOGGED_POLLS = 2;
 const STUCK_POLLS = 3;
 const MAX_REOPENS = 2;
+const REFOCUS_MS = 10000;
 const BLOCKED = new Set(['image', 'font', 'media']);
 const NO_MARKERS = { selector: null, loggedInText: null, loggedOutText: null, loggedOutSelector: null };
 
@@ -236,7 +237,7 @@ function waitEnter() {
 
 /** Shows the login window and waits until the user signs in to the target. */
 async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afterLogin, start, title, emit = () => {} }) {
-  const { openAppWindow, popupBox } = require('./appwindow');
+  const { openAppWindow, popupBox, refocus } = require('./appwindow');
   const { AnyssoError } = require('./contract');
   const targetHost = new URL(url).host;
   const targetSite = P.siteOf(new URL(url).hostname);
@@ -271,6 +272,7 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
     win.ctx.pages().forEach(trackStatus);
     win.ctx.on('page', trackStatus);
     emit('waiting_login', true, { url: P.pagePath(win.page.url()) });
+    let refocused = false;
     log(`login window open — sign in to ${targetHost}` + (process.stdin.isTTY ? ' (or press ENTER when done)' : ''));
     let enter = false;
     waitEnter().then(() => { enter = true; });
@@ -302,6 +304,13 @@ async function loginWindow(url, { selector, insecure, timeoutMs, log, size, afte
       if (ok) {
         hosts.add(new URL(url).hostname);
         return { state: await win.ctx.storageState(), sessionStorage: await captureSessionStorage(win.ctx, targetSite), check: await confirmCheck(checks.last, insecure), hosts, tokens, trail, landed: P.pagePath(last ? last.url : url) };
+      }
+      const due = !refocused && Date.now() - t0 >= REFOCUS_MS;
+      const focused = due && !win.page.isClosed() ? await win.page.evaluate(() => document.hasFocus()).catch(() => null) : null;
+      if (P.shouldRefocus({ elapsedMs: Date.now() - t0, afterMs: REFOCUS_MS, refocused, focused })) {
+        refocused = true;
+        await refocus(win.ctx, win.page);
+        emit('window_refocused', true, { afterMs: Date.now() - t0 });
       }
       await sleep(POLL_MS);
     }
