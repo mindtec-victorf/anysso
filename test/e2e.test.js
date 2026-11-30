@@ -144,6 +144,8 @@ test('login window: detects the login and saves the session', { skip: !havePw ||
   assert.deepEqual(stages, ['browser_found', 'window_open', 'waiting_login', 'logged_in', 'saved']);
   assert.ok([true, 'unconfirmed', 'cdp'].includes(ls.find((e) => e.stage === 'window_open').visible), out);
   assert.equal((await run('export', base + '/app/home')).stdout.trim(), 'sid=good');
+  auto = false;
+  await run('logout', base);
 });
 
 test('a page that needs no session is not accepted as a signed-in session; verify must stay on the origin', { skip: !havePw }, async () => {

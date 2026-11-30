@@ -294,3 +294,9 @@ test('wslMirrored reads wslinfo first, then .wslconfig', () => {
 test('windowTitlePattern drops the emoji and escapes PowerShell -like wildcards', () => {
   assert.equal(P.windowTitlePattern('\u{1F510} Open [CRM] *now*'), '*Open `[CRM`] `*now`**');
 });
+
+test('windowTitlePattern turns an emoji inside the title into a wildcard and gives up on an emoji-only title', () => {
+  assert.equal(P.windowTitlePattern('Login \u{1F510} CRM'), '*Login*CRM*');
+  assert.equal(P.windowTitlePattern('\u{1F469}‍\u{1F4BB} Dev'), '*Dev*');
+  assert.equal(P.windowTitlePattern('\u{1F510}️'), null);
+});
