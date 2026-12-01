@@ -57,3 +57,36 @@ test('reads Firefox and Chromium (Linux v10) sessions for the requested sites on
   }
   assert.equal(cookies.readSessions(['nothing.test']).filter((s) => s.profile.startsWith(home)).length, 0);
 });
+
+function chromiumDb(file, rows) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER)');
+  for (const r of rows) db.prepare('INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?,?)').run(r.host, r.name, '', r.enc, '/', r.expires || 0n, 1, 1, 1);
+  db.close();
+}
+
+test('readProfile reads the cookies of one login-window profile (Linux v10)', { skip: process.platform !== 'linux' }, () => {
+  const dir = fs.mkdtempSync(path.join(home, 'prof-'));
+  const c = crypto.createCipheriv('aes-128-cbc', P.chromiumKey('peanuts', 1), Buffer.alloc(16, 0x20));
+  const enc = Buffer.concat([Buffer.from('v10'), c.update(Buffer.from('lin-secret')), c.final()]);
+  chromiumDb(path.join(dir, 'Default/Network/Cookies'), [{ host: 'app.example.com', name: 'sid', enc, expires: 13440637169612866n }, { host: 'other.org', name: 'x', enc }]);
+  assert.deepEqual(cookies.readProfile(dir, 'chromium', ['example.com']).map((k) => [k.domain, k.name, k.value, Math.floor(k.expires)]), [['app.example.com', 'sid', 'lin-secret', 1796163569]]);
+});
+
+test('readProfile unwraps the Windows key with DPAPI and reads AES-256-GCM cookies', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(home, 'prof-'));
+  const key = crypto.randomBytes(32);
+  const ps = "Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Convert]::FromBase64String([Console]::In.ReadToEnd()), $null, 'CurrentUser'))";
+  const wrapped = require('child_process').spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { input: key.toString('base64'), encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(path.join(dir, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: Buffer.concat([Buffer.from('DPAPI'), Buffer.from(wrapped, 'base64')]).toString('base64') } }));
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const body = Buffer.concat([c.update(Buffer.concat([crypto.createHash('sha256').update('app.example.com').digest(), Buffer.from('win-secret')])), c.final()]);
+  chromiumDb(path.join(dir, 'Default/Network/Cookies'), [{ host: 'app.example.com', name: 'sid', enc: Buffer.concat([Buffer.from('v10'), iv, body, c.getAuthTag()]), expires: 13440637169612866n }]);
+  assert.deepEqual(cookies.readProfile(dir, 'edge', ['example.com']).map((k) => [k.name, k.value, Math.floor(k.expires)]), [['sid', 'win-secret', 1796163569]]);
+});
+
+test('readProfile returns nothing for a profile without a cookie database', () => {
+  assert.deepEqual(cookies.readProfile(fs.mkdtempSync(path.join(home, 'prof-')), 'edge', ['example.com']), []);
+});

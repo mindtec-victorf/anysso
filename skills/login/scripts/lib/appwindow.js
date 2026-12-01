@@ -123,9 +123,10 @@ async function closeOrphan(c) {
   for (const t0 = Date.now(); Date.now() - t0 < ORPHAN_WAIT_MS && await answers(port);) await sleep(CDP_POLL_MS);
 }
 
-function launchArgs(c, url, box) {
-  const a = ['--app=' + url, '--remote-debugging-port=0', '--user-data-dir=' + c.profile, '--no-first-run',
-    '--no-default-browser-check', '--window-size=' + box.width + ',' + box.height];
+function launchArgs(c, url, box, netLog = null) {
+  const watch = netLog ? ['--log-net-log=' + netLog, '--test-type'] : ['--remote-debugging-port=0'];
+  const a = ['--app=' + url, ...watch, '--user-data-dir=' + c.profile, '--no-first-run',
+    '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--window-size=' + box.width + ',' + box.height];
   if (box.left !== null) a.push('--window-position=' + box.left + ',' + box.top);
   if (process.platform === 'linux' && !c.windows) a.push('--password-store=basic');
   return a;
@@ -285,4 +286,59 @@ async function openAppWindow(url, { box, title, emit, candidates, wsl, mirrored 
   throw new AnyssoError('window_failed', 'window_failed', 'no browser could open the login window: ' + tried.map((t) => `${t.name} (${t.reason})`).join('; '), { tried });
 }
 
-module.exports = { listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, killAll, refocus };
+/** Opens the URL as a popup of the first local browser, started without any debugging switch, and returns the window handle; null when no local browser is listed. */
+async function openPlainWindow(url, { box, candidates }) {
+  const c = (candidates || listCandidates()).find((x) => !x.windows);
+  if (!c) return null;
+  killBrowser(c, null);
+  fs.mkdirSync(c.profile, { recursive: true, mode: 0o700 });
+  const log = { file: path.join(c.profile, 'anysso-netlog.json'), offset: 0, rest: '', ids: null };
+  fs.rmSync(log.file, { force: true });
+  const started = { startedAt: Date.now() };
+  let exited = false;
+  const child = cp.spawn(c.exe, launchArgs(c, url, box, log.file), { stdio: 'ignore', detached: process.platform !== 'win32' });
+  child.on('exit', () => { exited = true; });
+  child.on('error', () => { exited = true; });
+  started.child = child;
+  live.set(started, c);
+  return { candidate: c, child, log, startedAt: started.startedAt, exited: () => exited, started };
+}
+
+/** The main-frame URLs the plain window's browser requested since the previous call, oldest first, read from its net log. */
+function pageUrls(w) {
+  const r = w.log;
+  let chunk;
+  try {
+    const fd = fs.openSync(r.file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      chunk = Buffer.alloc(Math.max(0, size - r.offset));
+      fs.readSync(fd, chunk, 0, chunk.length, r.offset);
+    } finally { fs.closeSync(fd); }
+  } catch (_) { return []; }
+  r.offset += chunk.length;
+  const lines = (r.rest + chunk.toString('latin1')).split('\n');
+  r.rest = lines.pop();
+  if (!r.ids) {
+    const head = lines.findIndex((l) => l.startsWith('{"constants"'));
+    if (head < 0) return [];
+    r.ids = P.netLogIds(lines[head]);
+    if (!r.ids) return [];
+    lines.splice(0, head + 1);
+  }
+  return P.netLogPages(lines, r.ids);
+}
+
+/** Asks the plain window's browser to quit as a user close does, letting it save its profile, kills it when it has not exited within five seconds, and deletes its net log. */
+async function closePlainWindow(w) {
+  if (!w.exited()) {
+    if (process.platform === 'win32') cp.spawnSync('taskkill', ['/PID', String(w.child.pid)], { stdio: 'ignore', timeout: POWERSHELL_TIMEOUT_MS });
+    else { try { process.kill(w.child.pid, 'SIGTERM'); } catch (_) { } }
+    for (const t0 = Date.now(); !w.exited() && Date.now() - t0 < ORPHAN_WAIT_MS;) await sleep(CDP_POLL_MS);
+    if (!w.exited()) killBrowser(w.candidate, w.child);
+  }
+  live.delete(w.started);
+  fs.rmSync(w.log.file, { force: true });
+}
+
+module.exports = { openPlainWindow, pageUrls, closePlainWindow, listCandidates, acquireLock, popupBox, openAppWindow, wslMirroredNow, winVar, cmd, bringToFront, confirmVisible, killAll, refocus };

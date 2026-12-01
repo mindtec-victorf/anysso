@@ -130,3 +130,31 @@ test('refocus raises the window again without moving or resizing it', async () =
   assert.deepEqual(states, [{ windowState: 'minimized' }, { windowState: 'normal' }]);
   assert.equal(front, 1);
 });
+
+test('the plain window opens without any debugging switch, reads its pages from the net log and deletes the log on close', noScriptExe, async () => {
+  process.env.FAKE_BROWSER_MODE = 'session';
+  process.env.FAKE_SESSION_URLS = 'https://app.example.com/login https://app.example.com/home';
+  const c = fake('custom');
+  try {
+    const w = await A.openPlainWindow('https://app.example.com/login', { box, candidates: [c] });
+    assert.equal(w.candidate, c);
+    let urls = [];
+    for (let i = 0; i < 50 && !urls.length; i++) { urls = urls.concat(A.pageUrls(w)); await new Promise((r) => setTimeout(r, 100)); }
+    assert.deepEqual(urls, ['https://app.example.com/login', 'https://app.example.com/home']);
+    assert.deepEqual(A.pageUrls(w), []);
+    const args = JSON.parse(fs.readFileSync(path.join(c.profile, 'fake.args'), 'utf8'));
+    assert.ok(args.includes('--app=https://app.example.com/login'), args.join(' '));
+    assert.ok(!args.some((a) => a.startsWith('--remote-debugging')), args.join(' '));
+    assert.ok(args.includes('--disable-extensions') && args.includes('--disable-sync') && args.includes('--test-type'), args.join(' '));
+    const log = args.find((a) => a.startsWith('--log-net-log=')).slice('--log-net-log='.length);
+    assert.ok(log.startsWith(c.profile), log);
+    await A.closePlainWindow(w);
+    assert.equal(w.exited(), true);
+    assert.equal(fs.readFileSync(path.join(c.profile, 'fake.closed'), 'utf8'), 'graceful');
+    assert.equal(fs.existsSync(log), false, 'net log left behind');
+  } finally { process.env.FAKE_BROWSER_MODE = 'noport'; }
+});
+
+test('the plain window skips browsers that live on the Windows side of WSL', async () => {
+  assert.equal(await A.openPlainWindow('https://app.example.com/', { box, candidates: [{ ...fake('edge'), windows: true }] }), null);
+});

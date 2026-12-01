@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Login window without debugging:** the window opens with no debugging switch, so Google and other
+  identity providers that refuse controlled browsers accept the sign-in. AnySSO follows its pages in
+  the browser's net log, closes it once the sign-in is back on the target, reads the cookies from the
+  window's profile and proves them headless. Sites with `afterLogin`, `insecure` sites and WSL keep the
+  controlled window, which also follows when the plain one leaves no working session.
+- **Clean window profile:** extensions and sync are off in the login window; Chrome comes before Edge
+  on Windows.
+- **Windows Chromium cookies:** the profile key is unwrapped with DPAPI and AES-256-GCM `v10` values
+  are read; cookie expiries beyond 2^53 microseconds no longer fail.
+
 ## 1.0.0
 
 AnySSO signs in once to any web system and hands the session to scripts, tests and agents.

@@ -30,8 +30,14 @@ AnySSO walks this ladder and stops at the first step that proves a signed-in ses
    response sets the session cookie; in the browser when the route runs in JavaScript.
 4. **Your browser's session.** Cookies of the site (and its identity provider) from the user's
    Firefox, Chrome or Brave, after consent.
-5. **Login window.** A small `--app` popup of the installed Chrome or Edge where the user signs in,
-   SSO and MFA included. On WSL it is the Windows host's browser (needs `networkingMode=mirrored`).
+5. **Login window.** A small `--app` popup of the installed Chrome or Edge (Chrome first) where the
+   user signs in, SSO and MFA included, in AnySSO's own profile with extensions and sync off. The
+   window runs with no debugging switch, so identity providers that refuse controlled browsers, such
+   as Google, accept it. AnySSO follows its pages through the browser's net log, closes it once it is
+   back on the target after the sign-in, reads the cookies from the profile and proves them headless;
+   the net log is deleted. A site with `afterLogin`, an `insecure` site, a sign-in that left no
+   working cookies, and WSL use the controlled window, which also captures sessionStorage. On WSL it
+   is the Windows host's browser (needs `networkingMode=mirrored`).
 
 Pass the URL of a page that **requires** sign-in (a dashboard), not a public home. A URL without a
 scheme is read as `https://`. In CI and unattended
@@ -106,6 +112,8 @@ Every command answers `--json` with one line: `anysso.status/1`, `anysso.doctor/
 
 `--events` adds one JSON line per step before the result (`run`, `strategy`, `busy`, `browser_found`,
 `window_open`, `waiting_login`, `window_refocused`, `logged_in`, `saved`), each with `durationMs`.
+`window_open` carries `mode: "plain"` for the window without debugging; `strategy` with
+`name: "plain_window"` means it closed without a working session and the controlled window follows.
 `window_refocused` means another app took the focus and the window was raised once more after 10 s:
 tell the user it is in front again. Say the window opened
 only after `window_open` and the user signed in only after `saved`. `--verbose` prints human progress
