@@ -111,9 +111,22 @@ function chromiumProfiles() {
   return out;
 }
 
+/** Unwraps the AES key of a Windows Chromium profile with DPAPI, or null. */
+function dpapiKey(localState) {
+  try {
+    const wrapped = Buffer.from(JSON.parse(fs.readFileSync(localState, 'utf8')).os_crypt.encrypted_key, 'base64');
+    if (wrapped.subarray(0, 5).toString() !== 'DPAPI') return null;
+    const ps = "Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String([Console]::In.ReadToEnd()), $null, 'CurrentUser'))";
+    const r = cp.spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { input: wrapped.subarray(5).toString('base64'), encoding: 'utf8', timeout: 20000 });
+    const key = r.status === 0 ? Buffer.from(r.stdout.trim(), 'base64') : null;
+    return key && key.length === 32 ? key : null;
+  } catch (_) { return null; }
+}
+
 const keyCache = new Map();
 function chromiumKeys(src) {
-  if (keyCache.has(src.browser)) return keyCache.get(src.browser);
+  const id = src.localState || src.browser;
+  if (keyCache.has(id)) return keyCache.get(id);
   const run = (cmd, args) => {
     try {
       const r = cp.spawnSync(cmd, args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -121,14 +134,16 @@ function chromiumKeys(src) {
     } catch (_) { return ''; }
   };
   let keys;
-  if (process.platform === 'darwin') {
+  if (process.platform === 'win32') {
+    keys = { v10: src.localState ? dpapiKey(src.localState) : null, v11: null };
+  } else if (process.platform === 'darwin') {
     const pw = run('security', ['find-generic-password', '-w', '-s', src.keychain]);
     keys = { v10: pw ? P.chromiumKey(pw, 1003) : null, v11: null };
   } else {
     const pw = run('secret-tool', ['lookup', 'application', src.keyringApp]);
     keys = { v10: P.chromiumKey('peanuts', 1), v11: pw ? P.chromiumKey(pw, 1) : null };
   }
-  keyCache.set(src.browser, keys);
+  keyCache.set(id, keys);
   return keys;
 }
 
@@ -136,7 +151,9 @@ function readChromium(src, sites) {
   return withCopy(src.db, (db) => {
     const con = openSqlite(db);
     try {
-      const rows = con.prepare('SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite FROM cookies').all()
+      const stmt = con.prepare('SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite FROM cookies');
+      stmt.setReadBigInts(true);
+      const rows = stmt.all()
         .filter((r) => sites.has(P.siteOf(r.host_key)));
       if (!rows.length) return [];
       const keys = chromiumKeys(src);
@@ -151,12 +168,20 @@ function readChromium(src, sites) {
         if (value == null) continue;
         out.push({
           name: r.name, value, domain: r.host_key, path: r.path || '/', expires: P.chromiumExpiry(r.expires_utc),
-          httpOnly: !!r.is_httponly, secure: !!r.is_secure, sameSite: P.sameSite(r.samesite),
+          httpOnly: !!Number(r.is_httponly), secure: !!Number(r.is_secure), sameSite: P.sameSite(Number(r.samesite)),
         });
       }
       return out;
     } finally { con.close(); }
   });
+}
+
+/** Reads the cookies of the given sites from one Chromium user-data dir, such as the login window's own profile; the browser must be closed. */
+function readProfile(userDataDir, browser, sites) {
+  const db = [path.join(userDataDir, 'Default', 'Network', 'Cookies'), path.join(userDataDir, 'Default', 'Cookies')].find((f) => fs.existsSync(f));
+  if (!db || !sqliteAvailable()) return [];
+  const row = CHROMIUM.find((r) => r[0].toLowerCase() === String(browser).toLowerCase()) || CHROMIUM[1];
+  return readChromium({ browser: row[0], profile: userDataDir, db, kind: 'chromium', keyringApp: row[3], keychain: row[4], localState: path.join(userDataDir, 'Local State') }, new Set(sites));
 }
 
 /** Lists the readable browser profiles, most recently used first. */
@@ -178,4 +203,4 @@ function readSessions(sites, { log = () => {} } = {}) {
   return found;
 }
 
-module.exports = { listSources, readSessions, sqliteAvailable, isWsl };
+module.exports = { listSources, readSessions, readProfile, sqliteAvailable, isWsl };

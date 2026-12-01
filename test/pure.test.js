@@ -309,3 +309,47 @@ test('shouldRefocus: once, after the delay, only when the window lost the focus'
   assert.equal(P.shouldRefocus({ ...base, elapsedMs: 20000, focused: true }), false);
   assert.equal(P.shouldRefocus({ ...base, elapsedMs: 20000, focused: null }), false);
 });
+
+test('chromiumDecrypt reads the Windows v10 format: AES-256-GCM with a 32-byte key', () => {
+  const key = crypto.randomBytes(32);
+  const enc = (plain) => {
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const body = Buffer.concat([c.update(plain), c.final()]);
+    return Buffer.concat([Buffer.from('v10'), iv, body, c.getAuthTag()]);
+  };
+  const hashed = Buffer.concat([crypto.createHash('sha256').update('.example.com').digest(), Buffer.from('win-secret')]);
+  assert.equal(P.chromiumDecrypt(enc(hashed), key, '.example.com'), 'win-secret');
+  assert.equal(P.chromiumDecrypt(enc(Buffer.from('plain')), key, '.example.com'), 'plain');
+  assert.equal(P.chromiumDecrypt(enc(Buffer.from('x')), crypto.randomBytes(32), 'h'), null);
+});
+
+const NETLOG_HEAD = '{"constants":{"logEventTypes":{"URL_REQUEST_START_JOB":7,"OTHER":3},"loadFlag":{"MAIN_FRAME_DEPRECATED":256}},';
+const ev = (type, url, flags) => JSON.stringify({ params: { load_flags: flags, method: 'GET', url }, phase: 1, source: { id: 1, type: 1 }, time: '1', type }) + ',';
+
+test('netLogIds reads the request-start event type and the main-frame load flag from the net-log header', () => {
+  assert.deepEqual(P.netLogIds(NETLOG_HEAD), { start: 7, main: 256 });
+  assert.equal(P.netLogIds('{"constants":{'), null);
+});
+
+test('netLogPages keeps the URLs of main-frame requests, oldest first, and skips subresources and torn lines', () => {
+  const lines = [ev(7, 'https://app.example.com/login', 98560), ev(7, 'https://app.example.com/app.js', 73728), ev(3, 'https://idp.example.net/x', 256),
+    ev(7, 'https://idp.example.net/signin', 256), ev(7, 'wss://app.example.com/ws', 256), '{"params":{"url":"https://app.exa', ev(7, 'https://app.example.com/home', 98560)];
+  assert.deepEqual(P.netLogPages(lines, { start: 7, main: 256 }), ['https://app.example.com/login', 'https://idp.example.net/signin', 'https://app.example.com/home']);
+});
+
+test('plainLanded returns the last page when it is back on the target site after a sign-in page or another site', () => {
+  assert.equal(P.plainLanded(['https://app.example.com/home', 'https://idp.example.net/signin', 'https://app.example.com/home'], 'example.com'), 'https://app.example.com/home');
+  assert.equal(P.plainLanded(['https://app.example.com/login', 'https://app.example.com/tasks'], 'example.com'), 'https://app.example.com/tasks');
+  assert.equal(P.plainLanded(['https://app.example.com/home'], 'example.com'), null);
+  assert.equal(P.plainLanded(['https://idp.example.net/signin', 'https://app.example.com/api/auth/callback/google'], 'example.com'), null);
+  assert.equal(P.plainLanded(['https://app.example.com/login', 'https://other.org/home'], 'example.com'), null);
+  assert.equal(P.plainLanded([], 'example.com'), null);
+});
+
+test('browserCandidates on Windows: Chrome before Edge when both are installed', () => {
+  const env = { ProgramFiles: 'C:\\PF', 'ProgramFiles(x86)': 'C:\\PF86', LOCALAPPDATA: 'C:\\L' };
+  const c = P.browserCandidates({ platform: 'win32', wsl: false, env, home: 'C:\\Users\\u', anyssoHome: 'C:\\Users\\u\\.anysso', which: noWhich, realpath: ident,
+    exists: has('C:\\PF86\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\PF\\Google\\Chrome\\Application\\chrome.exe') });
+  assert.deepEqual(c.map((x) => x.name), ['chrome', 'edge']);
+});

@@ -9,6 +9,10 @@ const DEFAULT_TTL_S = 300;
 const DEFAULT_TIMEOUT_S = 300;
 const MAX_BROWSER_SESSIONS = 3;
 const BUSY_POLL_MS = 1000;
+const PLAIN_POLL_MS = 1000;
+const PLAIN_LOGGED_POLLS = 2;
+const PLAIN_SETTLED_POLLS = 8;
+const PLAIN_MIN_LIFE_MS = 3000;
 const WEAK_PROOFS = new Set(['anonymous_differs', 'heuristic']);
 
 const noop = () => {};
@@ -252,6 +256,46 @@ async function browserCookies(run) {
   return null;
 }
 
+/** Signs in through a browser window with no debugging switch, then reads its cookies and proves them headless; null when the controlled window must take over. */
+async function plainWindow(run, timeoutMs) {
+  const A = require('./appwindow');
+  const cookies = require('./cookies');
+  if (run.insecure || run.site.afterLogin || !cookies.sqliteAvailable()) return null;
+  const startUrl = (run.site.login && run.site.login.start && P.resolveAfterLogin(run.site.login.start, run.url)) || run.url;
+  const w = await A.openPlainWindow(startUrl, { box: A.popupBox(run.opts.windowSize) });
+  if (!w) return null;
+  const targetSite = P.siteOf(new URL(run.url).hostname);
+  let landed = null, seen = null, count = 0;
+  const pages = [];
+  try {
+    run.emit('window_open', true, { name: w.candidate.name, mode: 'plain' });
+    run.emit('waiting_login', true, { url: P.pagePath(startUrl) });
+    for (const t0 = Date.now(); !landed && !w.exited();) {
+      if (Date.now() - t0 > timeoutMs) throw new AnyssoError('timeout', 'timeout', `login not detected within ${Math.round(timeoutMs / 1000)}s`);
+      const urls = A.pageUrls(w);
+      urls.forEach((u) => { P.addTrail(run.trail, u); pages.push(u); });
+      const page = pages[pages.length - 1] || null;
+      count = page && page === seen && !urls.length ? count + 1 : 1;
+      seen = page;
+      const back = P.plainLanded(pages, targetSite);
+      if ((back && count >= PLAIN_LOGGED_POLLS) || (page && P.onTargetPage(page, targetSite) && count >= PLAIN_SETTLED_POLLS)) landed = page;
+      else await new Promise((r) => setTimeout(r, PLAIN_POLL_MS));
+    }
+  } finally {
+    await A.closePlainWindow(w);
+  }
+  if (!landed && Date.now() - w.startedAt < PLAIN_MIN_LIFE_MS) return null;
+  const found = cookies.readProfile(w.candidate.profile, w.candidate.name, [...run.sites]);
+  const p = found.length ? await browserOf(run).probe(run.url, { state: { cookies: found, origins: [] }, markers: run.markers, learn: true }) : null;
+  if (p && p.verdict.state === 'logged') {
+    run.emit('logged_in', true, { url: P.pagePath(landed || run.url), by: landed ? 'net_log' : 'window_closed' });
+    return { state: p.state, sessionStorage: p.sessionStorage, tokens: p.tokens, check: p.check, probe: 'browser', landed: p.landed, trail: run.trail, proof: 'heuristic', anonymous: run.anonymous };
+  }
+  if (!landed) throw new AnyssoError('window_closed_by_user', 'window_closed_by_user', 'login window closed before login finished');
+  run.emit('strategy', false, { name: 'plain_window', reason: 'not_signed_in_after_close' });
+  return null;
+}
+
 async function loginWindow(run) {
   const { acquireLock, killAll } = require('./appwindow');
   const B = require('./browser');
@@ -269,6 +313,8 @@ async function loginWindow(run) {
         await new Promise((r) => setTimeout(r, BUSY_POLL_MS));
       }
     }
+    const plain = await plainWindow(run, Math.max(1000, timeoutMs - (Date.now() - t0)));
+    if (plain) return plain;
     const w = await B.loginWindow(run.url, {
       selector: run.markers.selector, insecure: run.insecure, timeoutMs: Math.max(1000, timeoutMs - (Date.now() - t0)), log: noop,
       size: run.opts.windowSize, afterLogin: run.site.afterLogin, start: run.site.login && run.site.login.start, title: run.opts.title || (run.user ? `Sign in as ${run.user} to ${run.host}` : undefined), emit: run.emit,

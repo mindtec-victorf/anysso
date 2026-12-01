@@ -249,12 +249,51 @@ function chromiumDecrypt(enc, key, hostKey) {
   const prefix = buf.subarray(0, 3).toString();
   if (prefix !== 'v10' && prefix !== 'v11') return null;
   try {
-    const d = require('crypto').createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
-    let out = Buffer.concat([d.update(buf.subarray(3)), d.final()]);
+    let out;
+    if (key.length === 32) {
+      const d = require('crypto').createDecipheriv('aes-256-gcm', key, buf.subarray(3, 15));
+      d.setAuthTag(buf.subarray(buf.length - 16));
+      out = Buffer.concat([d.update(buf.subarray(15, buf.length - 16)), d.final()]);
+    } else {
+      const d = require('crypto').createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
+      out = Buffer.concat([d.update(buf.subarray(3)), d.final()]);
+    }
     const h = require('crypto').createHash('sha256').update(hostKey).digest();
     if (out.length >= 32 && out.subarray(0, 32).equals(h)) out = out.subarray(32);
     return out.toString('utf8');
   } catch (_) { return null; }
+}
+
+/** The URL_REQUEST_START_JOB event type and the main-frame load flag that a Chromium net-log header line names, or null when the line is not a complete header. */
+function netLogIds(headerLine) {
+  try {
+    const c = JSON.parse(String(headerLine).replace(/,\s*$/, '') + '}').constants;
+    return { start: c.logEventTypes.URL_REQUEST_START_JOB, main: c.loadFlag.MAIN_FRAME_DEPRECATED ?? 256 };
+  } catch (_) { return null; }
+}
+
+/** The http(s) URLs of the main-frame requests among Chromium net-log event lines, oldest first; lines that do not parse are skipped. */
+function netLogPages(lines, ids) {
+  const out = [];
+  for (const l of lines) {
+    let e;
+    try { e = JSON.parse(l.replace(/,\s*$/, '')); } catch (_) { continue; }
+    const p = (e && e.params) || {};
+    if (e.type === ids.start && /^https?:/.test(p.url || '') && (p.load_flags & ids.main)) out.push(p.url);
+  }
+  return out;
+}
+
+/** Whether the URL is a page of the target site other than a sign-in page. */
+function onTargetPage(url, targetSite) {
+  try { return siteOf(new URL(url).hostname) === targetSite && !isLoginUrl(url); } catch (_) { return false; }
+}
+
+/** The last of the window's main-frame URLs when it is a target-site page reached after a sign-in page or another site, which marks a finished sign-in; otherwise null. */
+function plainLanded(urls, targetSite) {
+  const last = urls[urls.length - 1];
+  if (!last || !onTargetPage(last, targetSite)) return null;
+  return urls.slice(0, -1).some((u) => !onTargetPage(u, targetSite)) ? last : null;
 }
 
 /** Converts a Chromium cookie expiry to Unix seconds. */
@@ -300,8 +339,8 @@ function browserCandidates({ platform, wsl, env, home, anyssoHome, exists, which
   if (custom) add('custom', [custom], own('custom'));
   if (platform === 'win32') {
     const pf = env.ProgramFiles, pf86 = env['ProgramFiles(x86)'], lad = env.LOCALAPPDATA;
-    add('edge', [pf86 && W.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'), pf && W.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe')], own('edge'));
     add('chrome', [pf && W.join(pf, 'Google\\Chrome\\Application\\chrome.exe'), lad && W.join(lad, 'Google\\Chrome\\Application\\chrome.exe')], own('chrome'));
+    add('edge', [pf86 && W.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'), pf && W.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe')], own('edge'));
   } else if (platform === 'darwin') {
     const dirs = ['/Applications', X.join(home, 'Applications')];
     const app = (bundle, bin) => dirs.map((d) => X.join(d, bundle, 'Contents/MacOS', bin));
@@ -359,5 +398,5 @@ module.exports = {
   browserCandidates, installHint, wslMirrored, windowTitlePattern,
   siteOf, resolveAfterLogin, parseWindowSize, nodeAtLeast, hostGlob, matchSite, isPrivateHost, isDenylisted, userRoute, forbiddenKeys, centerBox,
   isLoopback, isLoginUrl, pagePath, pushTrail, addTrail, resolveVerify, hintOwnLoginForm, hintHandshake, cookieMatchesUrl, cookieHeader, netscapeJar,
-  isJwt, bearerOf, findToken, filterState, chromiumKey, chromiumDecrypt, chromiumExpiry, firefoxExpiry, sameSite,
+  isJwt, bearerOf, findToken, filterState, chromiumKey, chromiumDecrypt, chromiumExpiry, netLogIds, netLogPages, plainLanded, onTargetPage, firefoxExpiry, sameSite,
 };
