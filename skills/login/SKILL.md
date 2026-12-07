@@ -17,7 +17,7 @@ hands it to whatever needs it.
 ## Ensure a session
 
 ```bash
-node scripts/anysso.js login https://app.acme.com/dashboard --json
+node scripts/anysso.js login https://app.acme.com/dashboard --title "Screenshot the Acme dashboard" --json
 ```
 
 AnySSO walks this ladder and stops at the first step that proves a signed-in session:
@@ -41,7 +41,9 @@ AnySSO walks this ladder and stops at the first step that proves a signed-in ses
 
 Pass the URL of a page that **requires** sign-in (a dashboard), not a public home. A URL without a
 scheme is read as `https://`. In CI and unattended
-runs pass `--no-window`. Always pass `--title` with what the window is for, in the user's language.
+runs pass `--no-window`. `--title` is required unless `--no-window`: say what the window is for, in the
+user's language, so the user knows which task asks for the sign-in. Without it, `login` fails with
+`invalid_argument`.
 
 ### How AnySSO proves a session
 

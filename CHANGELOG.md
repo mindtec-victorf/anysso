@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **License:** changed from PolyForm Shield 1.0.0 to AGPL-3.0, with a commercial license available.
+- **`--title` is required:** `login` without `--no-window` fails with `invalid_argument` when `--title`
+  is missing or blank, so every login window tells the user which task asks for the sign-in.
 - **Login window without debugging:** the window opens with no debugging switch, so Google and other
   identity providers that refuse controlled browsers accept the sign-in. AnySSO follows its pages in
   the browser's net log, closes it once the sign-in is back on the target, reads the cookies from the

@@ -37,7 +37,7 @@ Login options:
   --verify <path|url>    page that must open signed in before the session is accepted
   --timeout <seconds>    how long the login window waits (default 300)
   --window-size <WxH>    login window size (default 520x720)
-  --title <text>         what the login window is for, shown in its title
+  --title <text>         what the login window is for, shown in its title; required unless --no-window
   --insecure             accept invalid TLS certificates of the target host (automatic on loopback)
 
 Output:
@@ -103,6 +103,9 @@ function logger(o) {
 }
 
 async function login(u, o) {
+  if (!o['no-window'] && !String(o.title ?? '').trim()) {
+    throw usage("missing --title: say what the login window is for, in the user's language (or pass --no-window)");
+  }
   const size = windowSizeOf(o['window-size']);
   const timeout = timeoutOf(o.timeout);
   const account = o.account || o.user || 'default';

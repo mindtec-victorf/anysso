@@ -53,12 +53,12 @@ In Claude Code, add the plugin instead:
 ## Use
 
 ```bash
-anysso login https://app.acme.com/dashboard
+anysso login https://app.acme.com/dashboard --title "Screenshot the Acme dashboard"
 ```
 
 The first time, a login window opens and you sign in. After that, the session is reused.
 
-**From any agent:** tell it to run `anysso login <url> --json` and read
+**From any agent:** tell it to run `anysso login <url> --title "<what the window is for>" --json` and read
 [SKILL.md](skills/login/SKILL.md). Claude Code reads it on its own.
 
 **From a test:**
@@ -93,7 +93,7 @@ The config lives in `~/.anysso/sites.json`, never in your repository:
 ```
 
 ```bash
-anysso login http://localhost:8080/app --user alice --json
+anysso login http://localhost:8080/app --user alice --title "Run the checkout tests" --json
 ```
 
 ## Works on
