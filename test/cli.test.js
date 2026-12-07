@@ -36,13 +36,23 @@ test.before(async () => {
 test.after(() => { apps.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 test('usage errors print a failure line with --json and keep stderr empty', async () => {
-  const r = await cli(['login', apps.cookieUrl + '/app', '--user', 'zzz', '--config', cfg, '--json']);
+  const r = await cli(['login', apps.cookieUrl + '/app', '--user', 'zzz', '--config', cfg, '--title', 'Run the tests', '--json']);
   assert.equal(r.code, 2);
   const j = last(r.stdout);
   assert.equal(j.schema, 'anysso.login/1');
   assert.equal(j.ok, false);
   assert.equal(j.reason, 'unknown_user');
   assert.equal(r.stderr, '');
+});
+
+test('login without --title or --no-window is an invalid_argument failure line', async () => {
+  for (const extra of [[], ['--title', '  ']]) {
+    const r = await cli(['login', apps.cookieUrl + '/app', '--config', cfg, '--user', 'admin', '--json', ...extra]);
+    assert.equal(r.code, 2);
+    const j = last(r.stdout);
+    assert.equal(j.reason, 'invalid_argument');
+    assert.match(j.message, /--title/);
+  }
 });
 
 test('an unknown flag with --json is an invalid_argument failure line', async () => {
@@ -52,7 +62,7 @@ test('an unknown flag with --json is an invalid_argument failure line', async ()
 });
 
 test('without --json a failure is one line on stderr', async () => {
-  const r = await cli(['login', apps.cookieUrl + '/app', '--user', 'zzz', '--config', cfg]);
+  const r = await cli(['login', apps.cookieUrl + '/app', '--user', 'zzz', '--config', cfg, '--title', 'Run the tests']);
   assert.equal(r.code, 2);
   assert.equal(r.stdout, '');
   assert.equal(r.stderr.trim().split('\n').length, 1);

@@ -67,11 +67,11 @@ function runWith(runEnv, ...args) {
 
 test('invalid --window-size and --timeout exit 2 before any browser work', async () => {
   for (const bad of [['--window-size', '520'], ['--window-size', '10x10'], ['--window-size', 'wide']]) {
-    const r = await run('login', base + '/app/home', ...bad);
+    const r = await run('login', base + '/app/home', '--title', 'Test', ...bad);
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /invalid --window-size/);
   }
-  const t = await run('login', base + '/app/home', '--timeout', '0');
+  const t = await run('login', base + '/app/home', '--title', 'Test', '--timeout', '0');
   assert.equal(t.status, 2, t.stderr);
   assert.match(t.stderr, /invalid --timeout/);
 });
@@ -131,7 +131,7 @@ test('a config login route authenticates headless, no window', { skip: !havePw }
 
 test('login window: detects the login and saves the session', { skip: !havePw || !process.env.ANYSSO_E2E_WINDOW }, async () => {
   auto = true;
-  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--no-browser', '--fresh', '--timeout', '60', '--events', '--json'],
+  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--title', 'Test', '--no-browser', '--fresh', '--timeout', '60', '--events', '--json'],
     { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', (d) => { out += d; });
@@ -223,7 +223,7 @@ test('--events: a browser that never opens exits 5 with window_failed', { skip: 
   const pwDir = path.dirname(require.resolve('playwright', { paths: [require('child_process').execSync('npm root -g').toString().trim()] }));
   const e = { ...env, PATH: path.dirname(process.execPath), ANYSSO_BROWSER: path.join(__dirname, 'fixtures', 'fake-browser.js'),
     FAKE_BROWSER_MODE: 'noport', ANYSSO_PORT_WAIT_MS: '500', ANYSSO_TEST_NOT_WSL: '1', ANYSSO_PLAYWRIGHT_DIR: pwDir };
-  const r = await runWith(e, 'login', base + '/app/home', '--fresh', '--no-browser', '--timeout', '5', '--events', '--json');
+  const r = await runWith(e, 'login', base + '/app/home', '--title', 'Test', '--fresh', '--no-browser', '--timeout', '5', '--events', '--json');
   assert.equal(r.status, 5, r.stderr);
   const ls = lines(r.stdout);
   assert.equal(ls.at(-1).stage, 'window_failed');
@@ -242,7 +242,7 @@ test('SIGTERM during the window step releases the lock and stops the browser', {
   const lock = path.join(home, 'locks', 'window.lock');
   const pidFile = path.join(home, 'profile-custom', 'fake.pid');
   fs.rmSync(pidFile, { force: true });
-  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--fresh', '--no-browser', '--timeout', '60'], { env: e, stdio: 'ignore' });
+  const p = spawn(process.execPath, [CLI, 'login', base + '/app/home', '--title', 'Test', '--fresh', '--no-browser', '--timeout', '60'], { env: e, stdio: 'ignore' });
   for (let i = 0; i < 200 && !(fs.existsSync(lock) && fs.existsSync(pidFile)); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(fs.existsSync(pidFile), 'fake browser never started');
   const fakePid = Number(fs.readFileSync(pidFile, 'utf8'));
